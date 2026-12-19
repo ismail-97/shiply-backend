@@ -1,0 +1,85 @@
+/**
+ * One row per live ticket, in the base currency. Every query over it binds `:tenantId` and `:base`.
+ *
+ * An invoice in another currency is worth what its own payments say: the confirmed rates on them,
+ * weighted by amount, applied to the whole total. Nothing is converted at a rate nobody entered.
+ */
+export const TRIPS = `
+  WITH invoiced AS (
+    SELECT i.shipment_id,
+      CASE WHEN i.currency = :base THEN i.total
+           WHEN bool_and(p.base_currency = :base)
+           THEN round(i.total::numeric * sum(p.base_amount) / sum(p.invoice_amount))
+      END AS revenue,
+      CASE WHEN i.currency = :base THEN sum(p.invoice_amount)
+           WHEN bool_and(p.base_currency = :base) THEN sum(p.base_amount)
+      END AS collected
+    FROM invoices i
+    JOIN payments p ON p.invoice_id = i.id AND p.voided_at IS NULL
+    WHERE i.tenant_id = :tenantId AND i.voided_at IS NULL
+    GROUP BY i.id
+  ),
+  revenue AS (
+    SELECT l.ticket_id,
+      count(*) AS shipments,
+      count(*) FILTER (WHERE v.shipment_id IS NULL) AS awaiting,
+      count(*) FILTER (WHERE v.shipment_id IS NOT NULL AND v.revenue IS NULL) AS unrated,
+      coalesce(sum(v.revenue), 0) AS revenue,
+      coalesce(sum(v.collected), 0) AS collected
+    FROM ticket_legs l
+    JOIN shipments s ON s.ticket_leg_id = l.id AND s.archived_at IS NULL
+    LEFT JOIN invoiced v ON v.shipment_id = s.id
+    WHERE l.tenant_id = :tenantId
+    GROUP BY l.ticket_id
+  ),
+  other AS (
+    SELECT ticket_id,
+      coalesce(sum(CASE WHEN currency = :base THEN amount
+                        WHEN base_currency = :base THEN base_amount END), 0) AS amount,
+      count(*) FILTER (WHERE currency <> :base AND base_currency <> :base) AS unrated
+    FROM costs
+    WHERE tenant_id = :tenantId AND archived_at IS NULL
+    GROUP BY ticket_id
+  ),
+  journey AS (
+    SELECT l.ticket_id,
+      min(f.departs_at_local) AS departs_at,
+      string_agg(f.origin_city || ' → ' || f.destination_city, ', '
+                 ORDER BY f.departs_at_local) AS route
+    FROM ticket_legs l
+    JOIN flights f ON f.id = l.flight_id
+    WHERE l.tenant_id = :tenantId
+    GROUP BY l.ticket_id
+  ),
+  priced AS (
+    SELECT t.id AS ticket_id, tr.name AS traveler_name, t.booking_ref,
+      j.departs_at, j.route,
+      t.cost_amount, t.paid_share_amount,
+      CASE WHEN t.cost_currency = :base THEN t.paid_share_amount
+           WHEN t.cost_base_currency = :base THEN t.paid_share_base_amount
+      END AS share,
+      coalesce(r.shipments, 0) AS shipments,
+      coalesce(r.awaiting, 0) AS awaiting,
+      coalesce(r.revenue, 0) AS revenue,
+      coalesce(r.collected, 0) AS collected,
+      coalesce(o.amount, 0) AS other_costs,
+      coalesce(r.unrated, 0) + coalesce(o.unrated, 0) AS unrated
+    FROM tickets t
+    JOIN travelers tr ON tr.id = t.traveler_id
+    JOIN journey j ON j.ticket_id = t.id
+    LEFT JOIN revenue r ON r.ticket_id = t.id
+    LEFT JOIN other o ON o.ticket_id = t.id
+    WHERE t.tenant_id = :tenantId AND t.archived_at IS NULL
+  ),
+  trips AS (
+    SELECT *,
+      to_char(departs_at AT TIME ZONE 'UTC', 'YYYY-MM') AS month,
+      array_remove(ARRAY[
+        CASE WHEN cost_amount IS NULL THEN 'NO_COST'
+             WHEN paid_share_amount IS NULL THEN 'NO_SHARE' END,
+        CASE WHEN unrated > 0 OR (paid_share_amount IS NOT NULL AND share IS NULL)
+             THEN 'NO_RATE' END
+      ], NULL) AS missing
+    FROM priced
+  )
+`;

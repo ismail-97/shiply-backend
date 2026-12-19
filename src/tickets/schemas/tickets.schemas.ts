@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { CURRENCIES } from '../../common/currencies.js';
 import { archivedFilter, optionalText } from '../../common/master-data/schemas/master.schemas.js';
 import { listQuerySchema } from '../../common/pagination/index.js';
+import { rateSchema } from '../../payments/schemas/payments.schemas.js';
 
 const weight = z.number().min(0).max(999).multipleOf(0.01);
 
@@ -56,6 +57,8 @@ const money = {
   costCurrency: z.enum(CURRENCIES).nullable(),
   /** What we pay of the cost, in the same currency. */
   paidShareAmount: z.number().int().min(0).max(1_000_000_000_000).nullable(),
+  /** Confirmed by the person when the cost is not in the company's currency. */
+  costRate: rateSchema.nullable(),
 };
 
 export const listTicketsQuerySchema = listQuerySchema(['created'] as const).extend({

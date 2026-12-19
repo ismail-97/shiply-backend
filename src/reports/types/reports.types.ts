@@ -1,0 +1,47 @@
+/** Why a trip has no profit figure yet. */
+export type Missing = 'NO_COST' | 'NO_SHARE' | 'NO_RATE';
+
+/** All amounts are minor units of the company's base currency. */
+export interface TripReport {
+  ticketId: string;
+  travelerName: string;
+  bookingRef: string | null;
+  /** Outbound departure, airport wall-clock time. */
+  departsAt: string;
+  route: string;
+  shipments: number;
+  /** Shipments with no payment yet: not part of the revenue. */
+  awaiting: number;
+  revenue: number;
+  collected: number;
+  ticketShare: number;
+  otherCosts: number;
+  /** Null while something is missing. */
+  profit: number | null;
+  missing: Missing[];
+}
+
+export interface TripShipment {
+  id: string;
+  number: number;
+  customerName: string;
+  /** In the invoice's own currency; null until the first payment. */
+  invoiced: { currency: string; total: number; paid: number } | null;
+  /** What it would cost today, while there is no invoice. */
+  estimate: { currency: string; total: number | null } | null;
+}
+
+export type TripDetail = TripReport & { baseCurrency: string; items: TripShipment[] };
+
+/** Totals cover complete trips only; `incomplete` counts the ones left out. */
+export interface MonthReport {
+  month: string;
+  trips: number;
+  incomplete: number;
+  awaiting: number;
+  revenue: number;
+  collected: number;
+  ticketShare: number;
+  otherCosts: number;
+  profit: number;
+}

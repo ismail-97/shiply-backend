@@ -18,6 +18,8 @@ import { MaintenanceModule } from './maintenance/maintenance.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { SettingsModule } from './settings/settings.module.js';
 import { AttachmentsModule } from './attachments/attachments.module.js';
+import { CostsModule } from './costs/costs.module.js';
+import { ReportsModule } from './reports/reports.module.js';
 import { ChatModule } from './chat/chat.module.js';
 import { RealtimeBusModule } from './realtime/realtime-bus.module.js';
 import { RealtimeModule } from './realtime/realtime.module.js';
@@ -98,6 +100,8 @@ function bodyEmail(req: Record<string, any>): string | null {
     SettingsModule,
     AttachmentsModule,
     ChatModule,
+    CostsModule,
+    ReportsModule,
     RealtimeModule,
   ],
   controllers: [HealthController],

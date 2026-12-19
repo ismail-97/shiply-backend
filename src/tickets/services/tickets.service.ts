@@ -11,6 +11,7 @@ import {
   type CrudConfig,
 } from '../../common/master-data/services/archivable-crud.service.js';
 import type { Paginated } from '../../common/pagination/index.js';
+import { toBase } from '../../common/money/to-base.js';
 import { omitMoney, omitMoneyFromList } from '../../common/permissions/utils/omit-money.js';
 import { roleAllows } from '../../common/permissions/utils/role-allows.js';
 import { capacityOf } from '../../common/travel/capacity.js';
@@ -18,7 +19,9 @@ import { formatLocalTime } from '../../common/travel/local-time.js';
 import {
   Airline,
   BaggageType,
+  ExchangeRate,
   Flight,
+  Tenant,
   Ticket,
   TicketLeg,
   TicketLegBaggage,
@@ -33,7 +36,7 @@ import type {
 import type { TicketView } from '../types/tickets.types.js';
 import { TicketLegsService } from './ticket-legs.service.js';
 
-const MONEY_FIELDS = ['costAmount', 'costCurrency', 'paidShareAmount'] as const;
+const MONEY_FIELDS = ['costAmount', 'costCurrency', 'paidShareAmount', 'costRate'] as const;
 const toNumber = (v: string | number | null) => (v === null ? null : Number(v));
 
 @Injectable()
@@ -58,6 +61,8 @@ export class TicketsService extends ArchivableCrudService<
     @InjectModel(Ticket) model: typeof Ticket,
     @InjectModel(TicketLeg) private readonly legs: typeof TicketLeg,
     @InjectModel(Traveler) private readonly travelers: typeof Traveler,
+    @InjectModel(Tenant) private readonly tenants: typeof Tenant,
+    @InjectModel(ExchangeRate) private readonly rates: typeof ExchangeRate,
   ) {
     super(db, audit, model);
   }
@@ -170,6 +175,52 @@ export class TicketsService extends ArchivableCrudService<
     }
   }
 
+  /** Keeps what the cost is worth in the company's currency beside it, at a confirmed rate. */
+  protected async attributes(
+    actor: Principal,
+    row: Ticket | null,
+    dto: CreateTicketDto | UpdateTicketDto,
+    tx: Transaction,
+  ): Promise<Record<string, unknown>> {
+    if (MONEY_FIELDS.every((f) => dto[f] === undefined)) return {};
+    const amount = dto.costAmount !== undefined ? dto.costAmount : (row?.costAmount ?? null);
+    const currency =
+      dto.costCurrency !== undefined ? dto.costCurrency : (row?.costCurrency ?? null);
+    const share =
+      dto.paidShareAmount !== undefined ? dto.paidShareAmount : (row?.paidShareAmount ?? null);
+    if (amount === null || currency === null)
+      return {
+        costBaseAmount: null,
+        paidShareBaseAmount: null,
+        costBaseCurrency: null,
+        costRate: null,
+      };
+
+    const { tenantId, userId } = actor;
+    const base = (await this.tenants.findByPk(tenantId, { transaction: tx }))!.baseCurrency;
+    // A rate already confirmed for this currency stays good when only the amounts change.
+    const kept =
+      row?.costCurrency === currency && row.costBaseCurrency === base ? row.costRate : null;
+    const rate = currency === base ? null : (dto.costRate ?? kept);
+    if (rate && dto.costRate)
+      await this.rates.create(
+        {
+          tenantId,
+          fromCurrency: rate.from,
+          toCurrency: rate.to,
+          rate: rate.rate,
+          createdBy: userId,
+        },
+        { transaction: tx, returning: false },
+      );
+    return {
+      costBaseAmount: toBase(Number(amount), currency, base, rate),
+      paidShareBaseAmount: share === null ? null : toBase(Number(share), currency, base, rate),
+      costBaseCurrency: base,
+      costRate: rate,
+    };
+  }
+
   protected async saveRelations(
     row: Ticket,
     dto: CreateTicketDto | UpdateTicketDto,
@@ -208,6 +259,7 @@ export class TicketsService extends ArchivableCrudService<
       costAmount: toNumber(r.costAmount),
       costCurrency: r.costCurrency,
       paidShareAmount: toNumber(r.paidShareAmount),
+      costRate: r.costRate,
       legs: legs
         .filter((l) => l.ticketId === r.id)
         .sort((a, b) => a.flight.departsAt.getTime() - b.flight.departsAt.getTime())

@@ -1,3 +1,4 @@
+import { Cost } from './cost.model.js';
 import { Attachment } from './attachment.model.js';
 import { ShipmentMessage } from './shipment-message.model.js';
 import { ShipmentReadState } from './shipment-read-state.model.js';
@@ -37,6 +38,7 @@ export { ATTACHMENT_TARGETS, type AttachmentTarget } from './attachment.model.js
 export * from './roles.js';
 export * from './shipment-status.js';
 export {
+  Cost,
   Attachment,
   ShipmentMessage,
   ShipmentReadState,
@@ -74,6 +76,7 @@ export {
 
 /** Single registry: DatabaseModule registers these, feature modules use forFeature() with a subset. */
 export const MODELS = [
+  Cost,
   Attachment,
   ShipmentMessage,
   ShipmentReadState,

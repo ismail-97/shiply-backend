@@ -2,7 +2,9 @@ import { Module } from '@nestjs/common';
 import { SequelizeModule } from '@nestjs/sequelize';
 import {
   BaggageType,
+  ExchangeRate,
   Flight,
+  Tenant,
   Shipment,
   Ticket,
   TicketLeg,
@@ -25,6 +27,8 @@ import { TicketsService } from './services/tickets.service.js';
       Traveler,
       BaggageType,
       Shipment,
+      Tenant,
+      ExchangeRate,
     ]),
   ],
   controllers: [TicketsController],

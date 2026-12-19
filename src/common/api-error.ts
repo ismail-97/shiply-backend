@@ -70,7 +70,8 @@ export type ErrorCode =
   | 'TOO_MANY_FILES'
   /** The file in storage is missing or not the size that was announced. */
   | 'UPLOAD_INCOMPLETE'
-  | 'FILE_NOT_SHAREABLE';
+  | 'FILE_NOT_SHAREABLE'
+  | 'COST_NOT_FOUND';
 
 export class ApiError extends HttpException {
   constructor(

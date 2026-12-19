@@ -5,7 +5,7 @@ import { listQuerySchema } from '../../common/pagination/index.js';
 
 const currency = z.enum(CURRENCIES);
 
-const rate = z
+export const rateSchema = z
   .object({ from: currency, to: currency, rate: z.number().min(0.00000001).max(1_000_000_000) })
   .refine((r) => r.from !== r.to, 'A rate needs two currencies');
 
@@ -13,7 +13,7 @@ export const createPaymentSchema = z.object({
   amount: z.number().int().min(1).max(1_000_000_000_000),
   currency,
   /** Confirmed by the person: needed towards the invoice and the company currency. */
-  rates: z.array(rate).max(3).default([]),
+  rates: z.array(rateSchema).max(3).default([]),
   paidOn: z.iso.date(),
   note: optionalText(500),
 });

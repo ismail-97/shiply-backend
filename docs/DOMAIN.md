@@ -81,3 +81,11 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Live**: new messages, typing, read receipts and shipment changes. Events go through Redis pub/sub so several instances work. A socket lasts as long as its access token and drops when its session is revoked. Customers get none.
 - **Production**: set the `S3_*` variables, allow the frontend origin to `PUT` in the bucket's CORS rules, and set the frontend's `NEXT_PUBLIC_SOCKET_URL` to the backend's public URL.
 - **Not yet**: clean-up of uploads that were started and never finished.
+
+## Costs and profit reports (phase 7)
+- **Access**: owner and admin only.
+- **Costs**: extra spending recorded on a ticket (label, amount, currency). Archived, never deleted. No flight, shipment or general expenses.
+- **Rates**: a ticket cost or other cost in another currency needs a confirmed rate when saved. After the base currency changes, older amounts are flagged until saved again.
+- **Revenue**: the whole invoice once a first payment exists, with the collected amount beside it. An invoice in another currency is converted at the amount-weighted rate of its own payments. Shipments without a payment are shown as estimates and not counted.
+- **Profit** per trip (ticket) = revenue on its legs - our share of the ticket - its other costs. A trip with no cost, no share entered or a missing rate has no profit and is left out of monthly totals. Archived tickets are not reported.
+- **Month**: the month of the outbound departure. A round trip counts once.

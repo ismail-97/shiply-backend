@@ -1,3 +1,5 @@
+import type { ConfirmedRate } from '../../database/models/index.js';
+
 export interface BaggageView {
   id: string;
   baggageTypeId: string;
@@ -31,10 +33,11 @@ export interface TicketView {
   traveler: { id: string; name: string };
   bookingRef: string | null;
   notes: string | null;
-  /** The three money fields are absent for roles without `viewMoney`. */
+  /** The money fields are absent for roles without `viewMoney`. */
   costAmount?: number | null;
   costCurrency?: string | null;
   paidShareAmount?: number | null;
+  costRate?: ConfirmedRate | null;
   /** In departure order. */
   legs: LegView[];
   archivedAt: Date | null;

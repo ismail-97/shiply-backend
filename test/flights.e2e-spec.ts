@@ -305,6 +305,7 @@ describe('flights and tickets (e2e)', () => {
         travelerId: c.travelerId,
         costAmount: 500,
         costCurrency: 'USD',
+        costRate: { from: 'USD', to: 'EGP', rate: 50 },
         legs: [{ flightId: c.out }],
       });
       const seen = await get(ed, `/tickets/${mine.id}`);
