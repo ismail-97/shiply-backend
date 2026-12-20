@@ -1,6 +1,7 @@
 import {
   CreateBucketCommand,
   GetObjectCommand,
+  HeadBucketCommand,
   HeadObjectCommand,
   NotFound,
   PutObjectCommand,
@@ -20,11 +21,11 @@ export class StorageService implements OnModuleInit {
   private readonly logger = new Logger(StorageService.name);
   private readonly client: S3Client;
   private readonly bucket: string;
-  private readonly development: boolean;
+  private readonly createsBucket: boolean;
 
   constructor(config: ConfigService<Env, true>) {
     const mode = config.get('NODE_ENV', { infer: true });
-    this.development = mode === 'development';
+    this.createsBucket = mode !== 'production';
     // Outside production, unset values mean the local service in docker-compose.yml.
     const endpoint =
       config.get('S3_ENDPOINT', { infer: true }) ??
@@ -44,8 +45,14 @@ export class StorageService implements OnModuleInit {
     });
   }
 
-  onModuleInit(): void {
-    if (this.development) void this.ensureBucket();
+  /** Only the local service needs this; a production bucket is made once by hand. */
+  async onModuleInit(): Promise<void> {
+    if (this.createsBucket) await this.ensureBucket();
+  }
+
+  /** Throws when the bucket cannot be reached. */
+  async ping(abortSignal: AbortSignal): Promise<void> {
+    await this.client.send(new HeadBucketCommand({ Bucket: this.bucket }), { abortSignal });
   }
 
   /** The URL only accepts this exact type and size. */

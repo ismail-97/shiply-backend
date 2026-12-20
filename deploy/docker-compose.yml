@@ -1,0 +1,117 @@
+# Production: one server. Expects the two repositories side by side (see docs/DEPLOYMENT.md).
+#   docker compose --env-file .env up -d --build
+name: shiply
+
+x-backend: &backend
+  build: ..
+  image: shiply-backend
+  environment: &backend-env
+    NODE_ENV: production
+    PORT: 3000
+    TRUST_PROXY: 'true'
+    FRONTEND_URL: https://${DOMAIN:?set DOMAIN}
+    DATABASE_URL: postgres://shiply_app:${POSTGRES_APP_PASSWORD}@postgres:5432/shiply
+    REDIS_URL: redis://redis:6379
+    JWT_ACCESS_SECRET: ${JWT_ACCESS_SECRET:?set JWT_ACCESS_SECRET}
+    S3_ENDPOINT: ${S3_ENDPOINT:?set S3_ENDPOINT}
+    S3_REGION: ${S3_REGION:-auto}
+    S3_BUCKET: ${S3_BUCKET:?set S3_BUCKET}
+    S3_ACCESS_KEY_ID: ${S3_ACCESS_KEY_ID:?set S3_ACCESS_KEY_ID}
+    S3_SECRET_ACCESS_KEY: ${S3_SECRET_ACCESS_KEY:?set S3_SECRET_ACCESS_KEY}
+    LOOPS_API_KEY: ${LOOPS_API_KEY:?set LOOPS_API_KEY}
+    LOOPS_TEMPLATE_VERIFY_EMAIL: ${LOOPS_TEMPLATE_VERIFY_EMAIL:?}
+    LOOPS_TEMPLATE_RESET_PASSWORD: ${LOOPS_TEMPLATE_RESET_PASSWORD:?}
+    LOOPS_TEMPLATE_PASSWORD_CHANGED: ${LOOPS_TEMPLATE_PASSWORD_CHANGED:?}
+    LOOPS_TEMPLATE_INVITATION: ${LOOPS_TEMPLATE_INVITATION:?}
+
+x-logging: &logging
+  driver: json-file
+  options: { max-size: 10m, max-file: '5' }
+
+services:
+  caddy:
+    image: caddy:2-alpine
+    restart: unless-stopped
+    ports: ['80:80', '443:443', '443:443/udp']
+    environment:
+      DOMAIN: ${DOMAIN}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddydata:/data
+      - caddyconfig:/config
+    depends_on: [frontend, backend]
+    logging: *logging
+
+  frontend:
+    build:
+      context: ${FRONTEND_DIR:-../../frontend}
+      # These are baked into the build: rebuild after changing them.
+      args:
+        BACKEND_URL: http://backend:3000
+        NEXT_PUBLIC_SOCKET_URL: https://${DOMAIN}
+        STORAGE_ORIGIN: ${S3_ENDPOINT}
+    image: shiply-frontend
+    restart: unless-stopped
+    logging: *logging
+
+  backend:
+    <<: *backend
+    restart: unless-stopped
+    depends_on:
+      migrate: { condition: service_completed_successfully }
+      redis: { condition: service_healthy }
+    healthcheck:
+      test:
+        - CMD
+        - node
+        - -e
+        - "fetch('http://127.0.0.1:3000/health').then(r=>process.exit(r.ok?0:1),()=>process.exit(1))"
+      interval: 15s
+      timeout: 5s
+      retries: 5
+      start_period: 20s
+    logging: *logging
+
+  # Runs the schema migrations once, then exits. The app itself never gets the owner password.
+  migrate:
+    <<: *backend
+    command: ['node', 'scripts/migrate.mjs', 'up']
+    environment:
+      DATABASE_MIGRATION_URL: postgres://shiply_owner:${POSTGRES_OWNER_PASSWORD}@postgres:5432/shiply
+    depends_on:
+      postgres: { condition: service_healthy }
+
+  postgres:
+    image: postgres:17
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: shiply_owner
+      POSTGRES_PASSWORD: ${POSTGRES_OWNER_PASSWORD:?set POSTGRES_OWNER_PASSWORD}
+      POSTGRES_APP_PASSWORD: ${POSTGRES_APP_PASSWORD:?set POSTGRES_APP_PASSWORD}
+      POSTGRES_DB: shiply
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+      - ../docker/postgres/init:/docker-entrypoint-initdb.d:ro
+    healthcheck:
+      # Over TCP: the temporary server used during first-time setup only listens on the socket.
+      test: ['CMD-SHELL', 'pg_isready -h 127.0.0.1 -U shiply_owner -d shiply']
+      interval: 5s
+      timeout: 3s
+      retries: 20
+    logging: *logging
+
+  redis:
+    image: redis:7-alpine
+    restart: unless-stopped
+    command: ['redis-server', '--save', '', '--appendonly', 'no']
+    healthcheck:
+      test: ['CMD', 'redis-cli', 'ping']
+      interval: 5s
+      timeout: 3s
+      retries: 10
+    logging: *logging
+
+volumes:
+  pgdata:
+  caddydata:
+  caddyconfig:

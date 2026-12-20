@@ -89,3 +89,11 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Revenue**: the whole invoice once a first payment exists, with the collected amount beside it. An invoice in another currency is converted at the amount-weighted rate of its own payments. Shipments without a payment are shown as estimates and not counted.
 - **Profit** per trip (ticket) = revenue on its legs - our share of the ticket - its other costs. A trip with no cost, no share entered or a missing rate has no profit and is left out of monthly totals. Archived tickets are not reported.
 - **Month**: the month of the outbound departure. A round trip counts once.
+
+## Phase 8: hardening and launch
+- Security headers on both apps (Helmet; a content security policy on the frontend).
+- The frontend redirects a role away from screens it has no menu item for. The API still decides.
+- `/health` (process) and `/health/ready` (database, Redis, storage); JSON logs in production.
+- One-server deployment with Docker, backups and restore: `docs/DEPLOYMENT.md`.
+- Browser tests of the main screens live in the frontend repository (`pnpm test:e2e`).
+- Not included: transactional audit, email retries, a migration lock, cleanup of unfinished uploads.

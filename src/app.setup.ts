@@ -2,6 +2,7 @@ import { StandardSchemaValidationPipe, type INestApplication } from '@nestjs/com
 import { ConfigService } from '@nestjs/config';
 import type { Express } from 'express';
 import cookieParser from 'cookie-parser';
+import helmet from 'helmet';
 import { SocketAdapter } from './realtime/socket-adapter.js';
 import type { Env } from './config/env.js';
 
@@ -11,6 +12,7 @@ export function configureApp(app: INestApplication): void {
   if (config.get('TRUST_PROXY', { infer: true })) {
     (app.getHttpAdapter().getInstance() as Express).set('trust proxy', 1); // one proxy hop: req.ip = real client
   }
+  app.use(helmet());
   app.use(cookieParser());
   app.useGlobalPipes(new StandardSchemaValidationPipe());
   app.useWebSocketAdapter(new SocketAdapter(app, config.get('FRONTEND_URL', { infer: true })));

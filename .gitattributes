@@ -1,3 +1,6 @@
 * text=auto eol=lf
 
 *.sh text eol=lf
+*.sh text eol=lf
+docker/postgres/init/* text eol=lf
+deploy/* text eol=lf

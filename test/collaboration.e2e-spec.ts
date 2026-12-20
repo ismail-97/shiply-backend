@@ -288,8 +288,10 @@ describe('attachments, chat and realtime (e2e)', () => {
       theirs.emit('shipment:join', ref);
       writer.emit('shipment:join', ref);
       const typing = next<{ name: string }>(mine, 'typing');
-      writer.emit('shipment:typing', ref);
+      // Joins are not acknowledged, so the first signal may go out before both are in the room.
+      const resend = setInterval(() => writer.emit('shipment:typing', ref), 100);
       expect((await typing).name).toBe('Owner');
+      clearInterval(resend);
       expect(leaked).toEqual([]);
     });
 

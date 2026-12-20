@@ -13,7 +13,7 @@ import { RedisThrottlerStorage } from './redis/services/redis-throttler-storage.
 import { PermissionsModule } from './common/permissions/permissions.module.js';
 import { validateEnv, type Env } from './config/env.js';
 import { DatabaseModule } from './database/database.module.js';
-import { HealthController } from './health/health.controller.js';
+import { HealthModule } from './health/health.module.js';
 import { MaintenanceModule } from './maintenance/maintenance.module.js';
 import { MailModule } from './mail/mail.module.js';
 import { SettingsModule } from './settings/settings.module.js';
@@ -103,8 +103,8 @@ function bodyEmail(req: Record<string, any>): string | null {
     CostsModule,
     ReportsModule,
     RealtimeModule,
+    HealthModule,
   ],
-  controllers: [HealthController],
   providers: [{ provide: APP_GUARD, useClass: ThrottlerGuard }],
 })
 export class AppModule {}
