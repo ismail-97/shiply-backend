@@ -11,8 +11,9 @@ import { z } from 'zod';
 import type { Principal } from '../auth/auth.types.js';
 import { JwtAuthProvider } from '../auth/jwt-auth.provider.js';
 import { roleAllows } from '../common/permissions/utils/role-allows.js';
+import { CHAT_TARGETS } from '../database/models/index.js';
 import { RealtimeBus } from './realtime-bus.service.js';
-import type { RealtimeMessage } from './realtime.types.js';
+import type { ChatRef, RealtimeMessage } from './realtime.types.js';
 
 interface SocketData {
   principal: Principal;
@@ -21,15 +22,16 @@ interface SocketData {
 
 const roomOf = {
   tenant: (tenantId: string) => `tenant:${tenantId}`,
-  // Named under the company, so joining one can never reach another company's shipment.
-  shipment: (tenantId: string, id: string) => `shipment:${tenantId}:${id}`,
+  // Named under the company, so joining one can never reach another company's chat.
+  chat: (tenantId: string, { targetType, targetId }: ChatRef) =>
+    `chat:${tenantId}:${targetType}:${targetId}`,
   session: (sessionId: string) => `session:${sessionId}`,
 };
 
-const shipmentRef = z.object({ shipmentId: z.uuid() });
+const chatRef = z.object({ targetType: z.enum(CHAT_TARGETS), targetId: z.uuid() });
 
 /**
- * Live updates for staff. Clients only say which shipment they are looking at and that they are
+ * Live updates for staff. Clients only say which chat they are looking at and that they are
  * typing: every write goes through REST. A socket lives no longer than its access token, and drops
  * as soon as its session is revoked.
  */
@@ -61,17 +63,16 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnAp
     const expiry = setTimeout(() => socket.disconnect(true), expiresAt - Date.now());
     socket.on('disconnect', () => clearTimeout(expiry));
 
-    const on = (event: string, handle: (shipmentId: string) => void) =>
+    const on = (event: string, handle: (chat: ChatRef) => void) =>
       socket.on(event, (body: unknown) => {
-        const parsed = shipmentRef.safeParse(body);
-        if (parsed.success) handle(parsed.data.shipmentId);
+        const parsed = chatRef.safeParse(body);
+        if (parsed.success) handle(parsed.data);
       });
-    on('shipment:join', (id) => void socket.join(roomOf.shipment(tenantId, id)));
-    on('shipment:leave', (id) => void socket.leave(roomOf.shipment(tenantId, id)));
-    on('shipment:typing', (shipmentId) => {
-      if (!socket.rooms.has(roomOf.shipment(tenantId, shipmentId))) return;
-      const data = { shipmentId, userId, name: fullName };
-      void this.bus.emit(tenantId, 'typing', data, shipmentId);
+    on('chat:join', (chat) => void socket.join(roomOf.chat(tenantId, chat)));
+    on('chat:leave', (chat) => void socket.leave(roomOf.chat(tenantId, chat)));
+    on('chat:typing', (chat) => {
+      if (!socket.rooms.has(roomOf.chat(tenantId, chat))) return;
+      void this.bus.emit(tenantId, 'typing', { ...chat, userId, name: fullName }, chat);
     });
   }
 
@@ -90,8 +91,8 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnAp
 
   private deliver(message: RealtimeMessage): void {
     if (message.kind === 'event') {
-      const { tenantId, shipmentId, name, data } = message;
-      const room = shipmentId ? roomOf.shipment(tenantId, shipmentId) : roomOf.tenant(tenantId);
+      const { tenantId, chat, name, data } = message;
+      const room = chat ? roomOf.chat(tenantId, chat) : roomOf.tenant(tenantId);
       this.server.local.to(room).emit(name, data);
       return;
     }

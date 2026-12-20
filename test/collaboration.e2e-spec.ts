@@ -233,7 +233,7 @@ describe('attachments, chat and realtime (e2e)', () => {
       const c = await company();
       const editor = await editorOf(c);
       const path = `/shipments/${c.shipment.id}/messages`;
-      const unread = `/unread-messages?ids=${c.shipment.id}`;
+      const unread = `/unread-messages?targetType=shipment&ids=${c.shipment.id}`;
 
       await post(c.token, path, { body: 'Weighed it' });
       await post(c.token, path, { body: 'Ready' });
@@ -246,6 +246,32 @@ describe('attachments, chat and realtime (e2e)', () => {
       const page = await get(editor, path);
       expect(page.items.map((m: { body: string }) => m.body)).toEqual(['Ready', 'Weighed it']);
       expect(page.reads).toHaveLength(2);
+    });
+
+    it('gives each ticket its own chat', async () => {
+      const c = await company();
+      const editor = await editorOf(c);
+      const path = `/tickets/${c.ticket.id}/messages`;
+      const unread = (targetType: string, id: string) =>
+        get(editor, `/unread-messages?targetType=${targetType}&ids=${id}`);
+      const socket = await connect(editor);
+
+      const received = next<object>(socket, 'message:new');
+      await post(c.token, path, { body: 'Seat booked' });
+      expect(await received).toMatchObject({ targetType: 'ticket', targetId: c.ticket.id });
+      expect(await unread('ticket', c.ticket.id)).toEqual({ [c.ticket.id]: 1 });
+      expect(await unread('shipment', c.shipment.id)).toEqual({});
+      expect((await get(editor, `/shipments/${c.shipment.id}/messages`)).items).toEqual([]);
+
+      await post(editor, `${path}/read`, {}, 204);
+      await post(editor, `${path}/read`, {}, 204);
+      expect(await unread('ticket', c.ticket.id)).toEqual({});
+      expect((await get(editor, path)).items).toHaveLength(1);
+
+      await get(await customerOf(c), path, 403);
+      const other = await company();
+      await get(other.token, path, 404);
+      await post(other.token, path, { body: 'hi' }, 404);
     });
 
     it('is closed to customers and other companies', async () => {
@@ -283,13 +309,13 @@ describe('attachments, chat and realtime (e2e)', () => {
       expect(await changed).toEqual({ shipmentId: c.shipment.id });
 
       const writer = await connect(c.token);
-      const ref = { shipmentId: c.shipment.id };
-      mine.emit('shipment:join', ref);
-      theirs.emit('shipment:join', ref);
-      writer.emit('shipment:join', ref);
+      const ref = { targetType: 'shipment', targetId: c.shipment.id };
+      mine.emit('chat:join', ref);
+      theirs.emit('chat:join', ref);
+      writer.emit('chat:join', ref);
       const typing = next<{ name: string }>(mine, 'typing');
       // Joins are not acknowledged, so the first signal may go out before both are in the room.
-      const resend = setInterval(() => writer.emit('shipment:typing', ref), 100);
+      const resend = setInterval(() => writer.emit('chat:typing', ref), 100);
       expect((await typing).name).toBe('Owner');
       clearInterval(resend);
       expect(leaked).toEqual([]);

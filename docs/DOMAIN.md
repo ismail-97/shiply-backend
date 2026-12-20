@@ -8,7 +8,7 @@ A tenant books flight tickets for travelers between any two countries and ships 
 - Travel: `flights`, `tickets` (one-way = 1 leg, round-trip = 2), `ticket_legs`, `ticket_leg_baggage`.
 - Shipments: `shipments` (one customer, exactly one ticket leg, never split), `shipment_items`, `shipment_status_history`.
 - Money: `price_lists` / `price_list_versions` / `price_list_items`, `invoices`, `invoice_lines`, `payments`, `costs`, `exchange_rates`.
-- Collaboration: `attachments`, `shipment_messages`, `shipment_read_state`.
+- Collaboration: `attachments`, `chat_messages`, `chat_reads`.
 
 ## Roles
 Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilities live in `src/common/permissions/types/ability.types.ts`.
@@ -77,7 +77,7 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Attachments**: JPG, PNG, WebP or PDF up to 10 MB, 50 per record, on a shipment, ticket, traveler or payment. Archived, never deleted. A file is listed only after storage confirms its size.
 - **Who**: shipment and ticket files are for owner, admin and editor (a booking PDF may show the fare); traveler files (passports) and payment slips are owner and admin only.
 - **Customer**: sees only shipment files marked shared, hidden by default.
-- **Chat**: staff only, per shipment, messages are never edited or deleted. Unread counts and "seen by" come from `shipment_read_state`.
+- **Chat**: staff only, one per shipment and one per ticket, messages are never edited or deleted. Unread counts and "seen by" come from `chat_reads`.
 - **Live**: new messages, typing, read receipts and shipment changes. Events go through Redis pub/sub so several instances work. A socket lasts as long as its access token and drops when its session is revoked. Customers get none.
 - **Production**: set the `S3_*` variables, allow the frontend origin to `PUT` in the bucket's CORS rules, and set the frontend's `NEXT_PUBLIC_SOCKET_URL` to the backend's public URL.
 - **Not yet**: clean-up of uploads that were started and never finished.

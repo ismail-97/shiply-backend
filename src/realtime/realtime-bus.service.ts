@@ -8,7 +8,7 @@ import {
 import type { Redis } from 'ioredis';
 import { Subject } from 'rxjs';
 import { REDIS_CLIENT } from '../redis/constants/redis.constants.js';
-import type { RealtimeMessage } from './realtime.types.js';
+import type { ChatRef, RealtimeMessage } from './realtime.types.js';
 
 const CHANNEL = 'shiply:realtime';
 
@@ -44,9 +44,9 @@ export class RealtimeBus implements OnModuleInit, OnApplicationShutdown {
     this.subscriber?.disconnect();
   }
 
-  /** Everyone signed in to the company, or only those viewing one shipment. */
-  emit(tenantId: string, name: string, data: unknown, shipmentId?: string): Promise<void> {
-    return this.publish({ kind: 'event', tenantId, shipmentId, name, data });
+  /** Everyone signed in to the company, or only those viewing one chat. */
+  emit(tenantId: string, name: string, data: unknown, chat?: ChatRef): Promise<void> {
+    return this.publish({ kind: 'event', tenantId, chat, name, data });
   }
 
   revoke(who: { sessionId?: string; userId?: string; tenantId?: string }): Promise<void> {

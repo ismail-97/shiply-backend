@@ -1,8 +1,11 @@
 import { Column, DataType, Model, PrimaryKey, Table } from 'sequelize-typescript';
 
-/** RLS: tenant-scoped. Append-only. */
-@Table({ tableName: 'shipment_messages', underscored: true, updatedAt: false })
-export class ShipmentMessage extends Model {
+export const CHAT_TARGETS = ['shipment', 'ticket'] as const;
+export type ChatTarget = (typeof CHAT_TARGETS)[number];
+
+/** RLS: tenant-scoped. Append-only. Belongs to exactly one shipment or ticket. */
+@Table({ tableName: 'chat_messages', underscored: true, updatedAt: false })
+export class ChatMessage extends Model {
   @PrimaryKey
   @Column({ type: DataType.UUID, defaultValue: DataType.UUIDV4 })
   id: string;
@@ -11,7 +14,10 @@ export class ShipmentMessage extends Model {
   tenantId: string;
 
   @Column({ field: 'shipment_id', type: DataType.UUID })
-  shipmentId: string;
+  shipmentId: string | null;
+
+  @Column({ field: 'ticket_id', type: DataType.UUID })
+  ticketId: string | null;
 
   @Column({ field: 'author_id', type: DataType.UUID })
   authorId: string;

@@ -1,12 +1,12 @@
 import type { Paginated } from '../../common/pagination/index.js';
+import type { ChatRef } from '../../realtime/realtime.types.js';
 
-export interface MessageView {
+export type MessageView = ChatRef & {
   id: string;
-  shipmentId: string;
   body: string;
   author: { id: string; name: string };
   createdAt: Date;
-}
+};
 
 export interface ReadView {
   userId: string;

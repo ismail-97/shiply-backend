@@ -20,34 +20,61 @@ export class ChatController {
 
   @Can(AccessPolicy, 'operate')
   @Get('shipments/:id/messages')
-  list(
+  listShipment(
     @CurrentUser() user: Principal,
     @Param('id', { schema: idParamSchema }) id: string,
     @Query({ schema: listMessagesQuerySchema }) query: ListMessagesQuery,
   ) {
-    return this.service.list(user, id, query);
+    return this.service.list(user, { targetType: 'shipment', targetId: id }, query);
   }
 
   @Can(AccessPolicy, 'operate')
   @Post('shipments/:id/messages')
-  post(
+  postShipment(
     @CurrentUser() user: Principal,
     @Param('id', { schema: idParamSchema }) id: string,
     @Body({ schema: createMessageSchema }) dto: CreateMessageDto,
   ) {
-    return this.service.post(user, id, dto.body);
+    return this.service.post(user, { targetType: 'shipment', targetId: id }, dto.body);
   }
 
   @Can(AccessPolicy, 'operate')
   @Post('shipments/:id/messages/read')
   @HttpCode(204)
-  read(@CurrentUser() user: Principal, @Param('id', { schema: idParamSchema }) id: string) {
-    return this.service.markRead(user, id);
+  readShipment(@CurrentUser() user: Principal, @Param('id', { schema: idParamSchema }) id: string) {
+    return this.service.markRead(user, { targetType: 'shipment', targetId: id });
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Get('tickets/:id/messages')
+  listTicket(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Query({ schema: listMessagesQuerySchema }) query: ListMessagesQuery,
+  ) {
+    return this.service.list(user, { targetType: 'ticket', targetId: id }, query);
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Post('tickets/:id/messages')
+  postTicket(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Body({ schema: createMessageSchema }) dto: CreateMessageDto,
+  ) {
+    return this.service.post(user, { targetType: 'ticket', targetId: id }, dto.body);
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Post('tickets/:id/messages/read')
+  @HttpCode(204)
+  readTicket(@CurrentUser() user: Principal, @Param('id', { schema: idParamSchema }) id: string) {
+    return this.service.markRead(user, { targetType: 'ticket', targetId: id });
   }
 
   @Can(AccessPolicy, 'operate')
   @Get('unread-messages')
   unread(@CurrentUser() user: Principal, @Query({ schema: unreadQuerySchema }) query: UnreadQuery) {
-    return this.service.unread(user, query.ids);
+    return this.service.unread(user, query.targetType, query.ids);
   }
 }
