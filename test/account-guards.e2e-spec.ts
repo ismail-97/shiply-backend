@@ -24,7 +24,7 @@ describe('account takeover guards (e2e)', () => {
     owner = await resetDatabase();
     const { AppModule } = await import('../src/app.module.js');
     const { configureApp } = await import('../src/app.setup.js');
-    const { MailService } = await import('../src/mail/mail.service.js');
+    const { MailService } = await import('../src/modules/mail/mail.service.js');
     mail = new FakeMail();
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(MailService)
@@ -153,7 +153,7 @@ describe('account takeover guards (e2e)', () => {
 
     it('removes old unverified accounts with their company, and nothing else', async () => {
       const { AccountCleanupService } =
-        await import('../src/maintenance/services/account-cleanup.service.js');
+        await import('../src/modules/maintenance/services/account-cleanup.service.js');
       const cleanup = app.get(AccountCleanupService);
 
       const oldOne = `old-${uniq()}@test.invalid`;
@@ -183,7 +183,7 @@ describe('account takeover guards (e2e)', () => {
 
     it('lets the address sign up again after the purge', async () => {
       const { AccountCleanupService } =
-        await import('../src/maintenance/services/account-cleanup.service.js');
+        await import('../src/modules/maintenance/services/account-cleanup.service.js');
       const email = `again-${uniq()}@test.invalid`;
       await signup(email, ATTACKER_PASSWORD);
       await http()

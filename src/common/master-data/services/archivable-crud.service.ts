@@ -9,8 +9,8 @@ import {
   type Transaction,
   type WhereOptions,
 } from 'sequelize';
-import { AuditService } from '../../../audit/audit.service.js';
-import type { Principal } from '../../../auth/auth.types.js';
+import { AuditService } from '../../../modules/audit/audit.service.js';
+import type { Principal } from '../../../modules/auth/auth.types.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import { ApiError, type ErrorCode } from '../../api-error.js';
 import type { ClientMeta } from '../../client-meta.js';

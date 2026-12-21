@@ -1,5 +1,5 @@
 import { Policy } from '@nestjs/authorization';
-import type { Principal } from '../../../auth/auth.types.js';
+import type { Principal } from '../../../modules/auth/auth.types.js';
 import type { Ability } from '../types/ability.types.js';
 import { roleAllows } from '../utils/role-allows.js';
 

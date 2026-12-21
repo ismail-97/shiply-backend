@@ -29,7 +29,7 @@ describe('team and settings (e2e)', () => {
     owner = await resetDatabase();
     const { AppModule } = await import('../src/app.module.js');
     const { configureApp } = await import('../src/app.setup.js');
-    const { MailService } = await import('../src/mail/mail.service.js');
+    const { MailService } = await import('../src/modules/mail/mail.service.js');
     mail = new FakeMail();
     const moduleRef = await Test.createTestingModule({ imports: [AppModule] })
       .overrideProvider(MailService)

@@ -1,7 +1,7 @@
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { KEY_PREFIX } from '../src/redis/constants/redis.constants.js';
-import { RedisThrottlerStorage } from '../src/redis/services/redis-throttler-storage.js';
+import { KEY_PREFIX } from '../src/modules/redis/constants/redis.constants.js';
+import { RedisThrottlerStorage } from '../src/modules/redis/services/redis-throttler-storage.js';
 import { testRedisUrl, useTestEnv } from './helpers.js';
 
 useTestEnv();

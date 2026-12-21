@@ -3,9 +3,9 @@ import { ConfigModule } from '@nestjs/config';
 import { Redis } from 'ioredis';
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { validateEnv } from '../src/config/env.js';
-import { RedisModule } from '../src/redis/redis.module.js';
-import { CacheService } from '../src/redis/services/cache.service.js';
-import { REDIS_CLIENT } from '../src/redis/constants/redis.constants.js';
+import { RedisModule } from '../src/modules/redis/redis.module.js';
+import { CacheService } from '../src/modules/redis/services/cache.service.js';
+import { REDIS_CLIENT } from '../src/modules/redis/constants/redis.constants.js';
 import { useTestEnv } from './helpers.js';
 
 describe('CacheService', () => {

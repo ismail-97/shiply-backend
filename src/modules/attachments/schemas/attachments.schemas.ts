@@ -1,0 +1,40 @@
+import { z } from 'zod';
+import { archivedFilter } from '../../../common/master-data/schemas/master.schemas.js';
+import { listQuerySchema } from '../../../common/pagination/schemas/list-query.schema.js';
+import { ATTACHMENT_TARGETS } from '../../../database/models/index.js';
+
+export const MAX_FILE_BYTES = 10 * 1024 * 1024;
+
+/** Only types a browser displays without running anything in them. */
+export const FILE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application/pdf'] as const;
+
+const target = {
+  targetType: z.enum(ATTACHMENT_TARGETS),
+  targetId: z.uuid(),
+};
+
+export const createAttachmentSchema = z.object({
+  ...target,
+  fileName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    // Control characters would end up in the download header.
+    .refine((v) => !/\p{Cc}/u.test(v)),
+  contentType: z.enum(FILE_TYPES),
+  size: z.number().int().min(1).max(MAX_FILE_BYTES),
+});
+export type CreateAttachmentDto = z.infer<typeof createAttachmentSchema>;
+
+export const listAttachmentsQuerySchema = listQuerySchema(['created']).extend({
+  ...target,
+  archived: archivedFilter,
+});
+export type ListAttachmentsQuery = z.infer<typeof listAttachmentsQuerySchema>;
+
+export const updateAttachmentSchema = z.object({ shared: z.boolean() });
+export type UpdateAttachmentDto = z.infer<typeof updateAttachmentSchema>;
+
+export const portalFilesQuerySchema = listQuerySchema(['created']);
+export type PortalFilesQuery = z.infer<typeof portalFilesQuerySchema>;

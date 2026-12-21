@@ -1,0 +1,109 @@
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import { CurrentUser } from '@nestjs/authentication';
+import { Can } from '@nestjs/authorization';
+import type { Request } from 'express';
+import type { Principal } from '../../auth/auth.types.js';
+import { clientMeta } from '../../../common/client-meta.js';
+import { idParamSchema } from '../../../common/master-data/schemas/master.schemas.js';
+import { AccessPolicy } from '../../../common/permissions/policies/access.policy.js';
+import {
+  changeStatusSchema,
+  createShipmentSchema,
+  legOptionsQuerySchema,
+  listShipmentsQuerySchema,
+  updateShipmentSchema,
+  type ChangeStatusDto,
+  type CreateShipmentDto,
+  type LegOptionsQuery,
+  type ListShipmentsQuery,
+  type UpdateShipmentDto,
+} from '../schemas/shipments.schemas.js';
+import { ShipmentLegsService } from '../services/shipment-legs.service.js';
+import { ShipmentsService } from '../services/shipments.service.js';
+
+@Controller('shipments')
+export class ShipmentsController {
+  constructor(
+    private readonly service: ShipmentsService,
+    private readonly legs: ShipmentLegsService,
+  ) {}
+
+  @Can(AccessPolicy, 'operate')
+  @Get()
+  list(
+    @CurrentUser() user: Principal,
+    @Query({ schema: listShipmentsQuerySchema }) query: ListShipmentsQuery,
+  ) {
+    return this.service.list(user, query);
+  }
+
+  /** Declared before `:id`, which would otherwise swallow the path. */
+  @Can(AccessPolicy, 'operate')
+  @Get('leg-options')
+  legOptions(
+    @CurrentUser() user: Principal,
+    @Query({ schema: legOptionsQuerySchema }) query: LegOptionsQuery,
+  ) {
+    return this.legs.options(user, query);
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Get(':id')
+  get(@CurrentUser() user: Principal, @Param('id', { schema: idParamSchema }) id: string) {
+    return this.service.get(user, id);
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Post()
+  create(
+    @CurrentUser() user: Principal,
+    @Body({ schema: createShipmentSchema }) dto: CreateShipmentDto,
+    @Req() req: Request,
+  ) {
+    return this.service.create(user, dto, clientMeta(req));
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Patch(':id')
+  update(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Body({ schema: updateShipmentSchema }) dto: UpdateShipmentDto,
+    @Req() req: Request,
+  ) {
+    return this.service.update(user, id, dto, clientMeta(req));
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Patch(':id/status')
+  changeStatus(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Body({ schema: changeStatusSchema }) dto: ChangeStatusDto,
+    @Req() req: Request,
+  ) {
+    return this.service.changeStatus(user, id, dto.status, clientMeta(req));
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Post(':id/archive')
+  @HttpCode(200)
+  archive(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Req() req: Request,
+  ) {
+    return this.service.setArchived(user, id, true, clientMeta(req));
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Post(':id/unarchive')
+  @HttpCode(200)
+  unarchive(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Req() req: Request,
+  ) {
+    return this.service.setArchived(user, id, false, clientMeta(req));
+  }
+}

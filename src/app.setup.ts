@@ -4,7 +4,7 @@ import type { NestExpressApplication } from '@nestjs/platform-express';
 import type { Express } from 'express';
 import cookieParser from 'cookie-parser';
 import helmet from 'helmet';
-import { SocketAdapter } from './realtime/socket-adapter.js';
+import { SocketAdapter } from './modules/realtime/socket-adapter.js';
 import type { Env } from './config/env.js';
 
 /** Shared by main.ts and the e2e tests so both run the same HTTP pipeline. */
