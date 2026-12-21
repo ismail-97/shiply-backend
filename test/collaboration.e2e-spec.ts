@@ -19,6 +19,9 @@ class FakeStorage {
     this.lastKey = key;
     return `https://storage.test/put/${key}`;
   }
+  async saveUrl(key: string) {
+    return `https://storage.test/save/${key}`;
+  }
   async downloadUrl(key: string) {
     return `https://storage.test/get/${key}`;
   }
@@ -178,7 +181,7 @@ describe('attachments, chat and realtime (e2e)', () => {
       const [item] = (await get(c.token, list)).items;
       expect(item).toMatchObject({ id, fileName: 'photo.jpg', shared: false, createdBy: 'Owner' });
       expect(item.previewUrl).toContain('/get/');
-      expect((await get(c.token, `/attachments/${id}/url`)).url).toContain('/get/');
+      expect((await get(c.token, `/attachments/${id}/url`)).url).toContain('/save/');
 
       await post(c.token, `/attachments/${id}/archive`, {}, 200);
       expect((await get(c.token, list)).items).toEqual([]);
@@ -246,6 +249,41 @@ describe('attachments, chat and realtime (e2e)', () => {
       const page = await get(editor, path);
       expect(page.items.map((m: { body: string }) => m.body)).toEqual(['Ready', 'Weighed it']);
       expect(page.reads).toHaveLength(2);
+    });
+
+    it('carries files, with or without text, once storage has them', async () => {
+      const c = await company();
+      const editor = await editorOf(c);
+      const path = `/shipments/${c.shipment.id}/messages`;
+      const video = { fileName: 'box.mp4', contentType: 'video/mp4', size: 1234 };
+
+      const html = { ...video, contentType: 'text/html' };
+      await post(c.token, `${path}/files`, html, 400);
+      await post(c.token, `${path}/files`, { ...video, size: 51 * 1024 * 1024 }, 400);
+      await post(c.token, path, {}, 400);
+
+      const { id } = await post(c.token, `${path}/files`, video);
+      storage.put(1);
+      const early = await post(c.token, path, { fileIds: [id] }, 409);
+      expect(early.code).toBe('UPLOAD_INCOMPLETE');
+      await get(c.token, `/chat-files/${id}/url`, 404);
+
+      storage.put(1234);
+      // Someone else's upload, and another chat's, cannot be sent.
+      await post(editor, path, { fileIds: [id] }, 404);
+      await post(c.token, `/tickets/${c.ticket.id}/messages`, { fileIds: [id] }, 404);
+      const sent = await post(c.token, path, { fileIds: [id] });
+      expect(sent).toMatchObject({ body: '', files: [{ id, fileName: 'box.mp4' }] });
+      await post(c.token, path, { fileIds: [id] }, 404);
+
+      const [message] = (await get(editor, path)).items;
+      expect(message.files[0].previewUrl).toContain('/get/');
+      expect((await get(editor, `/chat-files/${id}/url`)).url).toContain('/save/');
+      await get((await company()).token, `/chat-files/${id}/url`, 404);
+      await get(await customerOf(c), `/chat-files/${id}/url`, 403);
+      // Chat files are not the record's files, so the customer can never be given them.
+      const files = `/attachments?targetType=shipment&targetId=${c.shipment.id}`;
+      expect((await get(c.token, files)).items).toEqual([]);
     });
 
     it('gives each ticket its own chat', async () => {

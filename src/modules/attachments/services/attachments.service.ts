@@ -134,7 +134,7 @@ export class AttachmentsService {
   async url(actor: Principal, id: string): Promise<{ url: string }> {
     const row = await this.run(actor, (tx) => this.mustFind(actor, id, tx));
     if (!row.uploadedAt) throw new ApiError(HttpStatus.NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
-    return { url: await this.storage.downloadUrl(row.storageKey, row.fileName) };
+    return { url: await this.storage.saveUrl(row.storageKey, row.fileName) };
   }
 
   async setShared(
@@ -196,7 +196,7 @@ export class AttachmentsService {
       });
     });
     if (!row) throw new ApiError(HttpStatus.NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
-    return { url: await this.storage.downloadUrl(row.storageKey, row.fileName) };
+    return { url: await this.storage.saveUrl(row.storageKey, row.fileName) };
   }
 
   private portalScope(actor: Principal, shipmentId: string) {

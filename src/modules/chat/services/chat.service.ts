@@ -18,8 +18,14 @@ import {
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import { RealtimeBus } from '../../realtime/realtime-bus.service.js';
 import type { ChatRef } from '../../realtime/realtime.types.js';
-import type { ImportMessagesDto, ListMessagesQuery } from '../schemas/chat.schemas.js';
-import type { MessagePage, MessageView } from '../types/chat.types.js';
+import type {
+  CreateChatFileDto,
+  CreateMessageDto,
+  ImportMessagesDto,
+  ListMessagesQuery,
+} from '../schemas/chat.schemas.js';
+import type { ChatFileView, MessagePage, MessageView } from '../types/chat.types.js';
+import { ChatFilesService } from './chat-files.service.js';
 
 /** Where each kind of chat lives. The column names go into SQL, so they come only from here. */
 const COLUMNS = {
@@ -35,6 +41,7 @@ export class ChatService {
     private readonly sequelize: Sequelize,
     private readonly bus: RealtimeBus,
     private readonly audit: AuditService,
+    private readonly files: ChatFilesService,
     @InjectModel(ChatMessage) private readonly messages: typeof ChatMessage,
     @InjectModel(ChatRead) private readonly reads: typeof ChatRead,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
@@ -60,8 +67,12 @@ export class ChatService {
         [...page.items.map((m) => m.authorId), ...reads.map((r) => r.userId)],
         tx,
       );
+      const files = await this.files.ofMessages(
+        page.items.map((m) => m.id),
+        tx,
+      );
       return {
-        items: page.items.map((m) => this.view(chat, m, names.get(m.authorId)!)),
+        items: page.items.map((m) => this.view(chat, m, names.get(m.authorId)!, files.get(m.id))),
         meta: page.meta,
         reads: reads.map((r) => ({
           userId: r.userId,
@@ -73,7 +84,9 @@ export class ChatService {
   }
 
   /** Writing in a chat also counts as having read it. */
-  async post(actor: Principal, chat: ChatRef, body: string): Promise<MessageView> {
+  async post(actor: Principal, chat: ChatRef, dto: CreateMessageDto): Promise<MessageView> {
+    const { body, fileIds } = dto;
+    await this.files.assertUploaded(actor, chat, fileIds);
     const message = await this.run(actor, async (tx) => {
       await this.assertExists(actor, chat, tx);
       const row = await this.messages.create(
@@ -85,11 +98,26 @@ export class ChatService {
         },
         { transaction: tx },
       );
+      await this.files.attach(fileIds, row.id, tx);
       await this.touch(actor, chat, tx);
-      return this.view(chat, row, actor.fullName);
+      const files = await this.files.ofMessages([row.id], tx);
+      return this.view(chat, row, actor.fullName, files.get(row.id));
     });
     await this.bus.emit(actor.tenantId, 'message:new', message);
     return message;
+  }
+
+  /** Reserves a row and hands out an upload URL; the file shows once a message carries it. */
+  async createFile(
+    actor: Principal,
+    chat: ChatRef,
+    dto: CreateChatFileDto,
+  ): Promise<{ id: string; uploadUrl: string }> {
+    const row = await this.run(actor, async (tx) => {
+      await this.assertExists(actor, chat, tx);
+      return this.files.create(actor, chat, dto, tx);
+    });
+    return { id: row.id, uploadUrl: await this.files.uploadUrl(row) };
   }
 
   /** Adds a record's history from another app, once, keeping each sender and time. */
@@ -225,11 +253,17 @@ export class ChatService {
     return ids;
   }
 
-  private view(chat: ChatRef, row: ChatMessage, name: string): MessageView {
+  private view(
+    chat: ChatRef,
+    row: ChatMessage,
+    name: string,
+    files: ChatFileView[] = [],
+  ): MessageView {
     return {
       ...chat,
       id: row.id,
       body: row.body,
+      files,
       imported: !!row.authorName,
       mapped: row.authorMapped,
       // A matched sender shows under their account's name.

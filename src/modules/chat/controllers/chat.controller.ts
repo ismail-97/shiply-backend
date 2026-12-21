@@ -5,20 +5,26 @@ import type { Principal } from '../../auth/auth.types.js';
 import { idParamSchema } from '../../../common/master-data/schemas/master.schemas.js';
 import { AccessPolicy } from '../../../common/permissions/policies/access.policy.js';
 import {
+  createChatFileSchema,
   createMessageSchema,
   importMessagesSchema,
   listMessagesQuerySchema,
   unreadQuerySchema,
+  type CreateChatFileDto,
   type CreateMessageDto,
   type ImportMessagesDto,
   type ListMessagesQuery,
   type UnreadQuery,
 } from '../schemas/chat.schemas.js';
+import { ChatFilesService } from '../services/chat-files.service.js';
 import { ChatService } from '../services/chat.service.js';
 
 @Controller()
 export class ChatController {
-  constructor(private readonly service: ChatService) {}
+  constructor(
+    private readonly service: ChatService,
+    private readonly files: ChatFilesService,
+  ) {}
 
   @Can(AccessPolicy, 'operate')
   @Get('shipments/:id/messages')
@@ -37,7 +43,17 @@ export class ChatController {
     @Param('id', { schema: idParamSchema }) id: string,
     @Body({ schema: createMessageSchema }) dto: CreateMessageDto,
   ) {
-    return this.service.post(user, { targetType: 'shipment', targetId: id }, dto.body);
+    return this.service.post(user, { targetType: 'shipment', targetId: id }, dto);
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Post('shipments/:id/messages/files')
+  createShipmentFile(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Body({ schema: createChatFileSchema }) dto: CreateChatFileDto,
+  ) {
+    return this.service.createFile(user, { targetType: 'shipment', targetId: id }, dto);
   }
 
   @Can(AccessPolicy, 'operate')
@@ -64,7 +80,17 @@ export class ChatController {
     @Param('id', { schema: idParamSchema }) id: string,
     @Body({ schema: createMessageSchema }) dto: CreateMessageDto,
   ) {
-    return this.service.post(user, { targetType: 'ticket', targetId: id }, dto.body);
+    return this.service.post(user, { targetType: 'ticket', targetId: id }, dto);
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Post('tickets/:id/messages/files')
+  createTicketFile(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Body({ schema: createChatFileSchema }) dto: CreateChatFileDto,
+  ) {
+    return this.service.createFile(user, { targetType: 'ticket', targetId: id }, dto);
   }
 
   @Can(AccessPolicy, 'operate')
@@ -97,6 +123,12 @@ export class ChatController {
       { targetType: 'shipment', targetId: id },
       dto.messages,
     );
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Get('chat-files/:id/url')
+  fileUrl(@CurrentUser() user: Principal, @Param('id', { schema: idParamSchema }) id: string) {
+    return this.files.url(user, id);
   }
 
   @Can(AccessPolicy, 'operate')

@@ -1,5 +1,6 @@
 import { Cost } from './cost.model.js';
 import { Attachment } from './attachment.model.js';
+import { ChatFile } from './chat-file.model.js';
 import { ChatMessage } from './chat-message.model.js';
 import { ChatRead } from './chat-read.model.js';
 import { PriceList } from './price-list.model.js';
@@ -41,6 +42,7 @@ export * from './shipment-status.js';
 export {
   Cost,
   Attachment,
+  ChatFile,
   ChatMessage,
   ChatRead,
   PriceList,
@@ -79,6 +81,7 @@ export {
 export const MODELS = [
   Cost,
   Attachment,
+  ChatFile,
   ChatMessage,
   ChatRead,
   PriceList,

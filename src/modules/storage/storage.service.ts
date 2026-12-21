@@ -69,13 +69,28 @@ export class StorageService implements OnModuleInit {
     );
   }
 
+  /** For showing a file in place. */
   downloadUrl(key: string, fileName: string, seconds = DOWNLOAD_SECONDS): Promise<string> {
+    return this.signedGet(key, fileName, 'inline', seconds);
+  }
+
+  /** For downloading: the browser saves the file instead of showing it. */
+  saveUrl(key: string, fileName: string): Promise<string> {
+    return this.signedGet(key, fileName, 'attachment', DOWNLOAD_SECONDS);
+  }
+
+  private signedGet(
+    key: string,
+    fileName: string,
+    disposition: 'inline' | 'attachment',
+    seconds: number,
+  ): Promise<string> {
     return getSignedUrl(
       this.client,
       new GetObjectCommand({
         Bucket: this.bucket,
         Key: key,
-        ResponseContentDisposition: `inline; filename*=UTF-8''${encodeURIComponent(fileName)}`,
+        ResponseContentDisposition: `${disposition}; filename*=UTF-8''${encodeURIComponent(fileName)}`,
       }),
       { expiresIn: seconds },
     );

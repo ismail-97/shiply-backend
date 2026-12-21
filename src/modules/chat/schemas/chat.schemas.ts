@@ -5,7 +5,53 @@ import { listQuerySchema } from '../../../common/pagination/schemas/list-query.s
 export const listMessagesQuerySchema = listQuerySchema(['created']);
 export type ListMessagesQuery = z.infer<typeof listMessagesQuerySchema>;
 
-export const createMessageSchema = z.object({ body: z.string().trim().min(1).max(4000) });
+export const MAX_CHAT_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_FILES_PER_MESSAGE = 10;
+
+/** Nothing a browser would run: no HTML, SVG or scripts. */
+export const CHAT_FILE_TYPES = [
+  'image/jpeg',
+  'image/png',
+  'image/webp',
+  'image/gif',
+  'video/mp4',
+  'video/webm',
+  'video/quicktime',
+  'audio/mpeg',
+  'audio/mp4',
+  'audio/ogg',
+  'audio/wav',
+  'application/pdf',
+  'application/msword',
+  'application/vnd.ms-excel',
+  'application/vnd.ms-powerpoint',
+  'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+  'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet',
+  'application/vnd.openxmlformats-officedocument.presentationml.presentation',
+  'application/zip',
+  'text/plain',
+  'text/csv',
+] as const;
+
+export const createChatFileSchema = z.object({
+  fileName: z
+    .string()
+    .trim()
+    .min(1)
+    .max(200)
+    // Control characters would end up in the download header.
+    .refine((v) => !/\p{Cc}/u.test(v)),
+  contentType: z.enum(CHAT_FILE_TYPES),
+  size: z.number().int().min(1).max(MAX_CHAT_FILE_BYTES),
+});
+export type CreateChatFileDto = z.infer<typeof createChatFileSchema>;
+
+export const createMessageSchema = z
+  .object({
+    body: z.string().trim().max(4000).default(''),
+    fileIds: z.array(z.uuid()).max(MAX_FILES_PER_MESSAGE).default([]),
+  })
+  .refine((m) => m.body || m.fileIds.length, { path: ['body'] });
 export type CreateMessageDto = z.infer<typeof createMessageSchema>;
 
 export const importMessagesSchema = z.object({

@@ -77,6 +77,7 @@ export type ErrorCode =
   /** The file in storage is missing or not the size that was announced. */
   | 'UPLOAD_INCOMPLETE'
   | 'FILE_NOT_SHAREABLE'
+  | 'CHAT_FILE_NOT_FOUND'
   | 'COST_NOT_FOUND';
 
 export class ApiError extends HttpException {
