@@ -37,6 +37,12 @@ export type ErrorCode =
   | 'FLIGHT_EXISTS'
   | 'INVALID_FLIGHT_TIMES'
   | 'TICKET_NOT_FOUND'
+  /** Not a readable zip, no chat inside, or more messages than one import takes. */
+  | 'IMPORT_INVALID'
+  | 'IMPORT_NO_CHAT'
+  | 'IMPORT_TOO_LONG'
+  | 'CHAT_ALREADY_IMPORTED'
+  | 'IMPORT_UNKNOWN_SENDER'
   /** The traveler already has a seat on this flight. */
   | 'FLIGHT_ALREADY_BOOKED'
   | 'LEG_NOT_FOUND'

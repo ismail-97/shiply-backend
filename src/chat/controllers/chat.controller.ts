@@ -6,9 +6,11 @@ import { idParamSchema } from '../../common/master-data/schemas/master.schemas.j
 import { AccessPolicy } from '../../common/permissions/policies/access.policy.js';
 import {
   createMessageSchema,
+  importMessagesSchema,
   listMessagesQuerySchema,
   unreadQuerySchema,
   type CreateMessageDto,
+  type ImportMessagesDto,
   type ListMessagesQuery,
   type UnreadQuery,
 } from '../schemas/chat.schemas.js';
@@ -70,6 +72,31 @@ export class ChatController {
   @HttpCode(204)
   readTicket(@CurrentUser() user: Principal, @Param('id', { schema: idParamSchema }) id: string) {
     return this.service.markRead(user, { targetType: 'ticket', targetId: id });
+  }
+
+  // Names and times come from the caller, so this is not for everyone who can chat.
+  @Can(AccessPolicy, 'viewMoney')
+  @Post('tickets/:id/messages/import')
+  importTicket(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Body({ schema: importMessagesSchema }) dto: ImportMessagesDto,
+  ) {
+    return this.service.importMessages(user, { targetType: 'ticket', targetId: id }, dto.messages);
+  }
+
+  @Can(AccessPolicy, 'viewMoney')
+  @Post('shipments/:id/messages/import')
+  importShipment(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Body({ schema: importMessagesSchema }) dto: ImportMessagesDto,
+  ) {
+    return this.service.importMessages(
+      user,
+      { targetType: 'shipment', targetId: id },
+      dto.messages,
+    );
   }
 
   @Can(AccessPolicy, 'operate')

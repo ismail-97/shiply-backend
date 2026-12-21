@@ -22,6 +22,14 @@ export class ChatMessage extends Model {
   @Column({ field: 'author_id', type: DataType.UUID })
   authorId: string;
 
+  /** The original sender of an imported message; null for one written here. */
+  @Column({ field: 'author_name', type: DataType.TEXT })
+  authorName: string | null;
+
+  /** The imported sender was matched to a user, who is then the author. */
+  @Column({ field: 'author_mapped', type: DataType.BOOLEAN, defaultValue: false })
+  authorMapped: boolean;
+
   @Column(DataType.TEXT)
   body: string;
 

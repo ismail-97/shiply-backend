@@ -59,6 +59,8 @@ export const versionsQuerySchema = listQuerySchema(['effective'] as const);
 export const assignPriceListSchema = z.object({ priceListId: z.uuid().nullable() });
 
 export const manualPricingSchema = z.object({
+  /** Which currency the amounts are in; the shipment's current one when left out. */
+  currency: z.enum(CURRENCIES).optional(),
   overrides: z
     .array(z.object({ categoryId: z.uuid(), unit: z.enum(PRICE_UNITS), amount: amountField }))
     .max(50)

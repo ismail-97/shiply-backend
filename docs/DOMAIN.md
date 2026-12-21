@@ -65,13 +65,20 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Price lists**: a name and one fixed currency; at most one is the company default, and a customer may have their own. Versions are immutable, with an effective date; the newest one already in force applies.
 - **Prices**: per category, per kg or per unit, optionally for one route (origin and destination country). A price without a category covers every other category.
 - **Which price**: the customer's list first, then the default list (only if in the same currency). Within a list: category on the route, category anywhere, catch-all on the route, catch-all.
-- **By hand**: before the first payment, owner and admin may set the price of a category on a shipment and add discounts or fees. Kept in the currency the shipment was priced in.
+- **By hand**: before the first payment, owner and admin may set the price of a category on a shipment and add discounts or fees. Kept in the currency the shipment was priced in, unless another is named (a chat that agreed on a price in its own currency).
 - **Freezing**: the first payment creates a numbered invoice. Items, weights, customer and price are then fixed (`SHIPMENT_PRICE_LOCKED`); the leg can still change. A shipment with payments cannot be archived.
 - **Payments**: any supported currency. The person confirms a rate towards the invoice currency and the base currency; nothing is applied unasked, and confirmed rates are remembered as suggestions. A converted payment within 0.5% over the balance settles it; beyond that it is rejected (`OVERPAYMENT`).
 - **Voiding**: payments are voided with a reason, never deleted. When none is left the invoice is voided and the price unlocks.
 - **Status**: `payment_status` is derived from live payments.
 - **Access**: owner and admin manage lists and payments. Editors and the customer see a shipment's lines, total, paid and balance.
 - **Deferred**: converting ticket costs to the base currency moves to phase 7, where profit needs it.
+
+## WhatsApp import
+
+- Owners and admins upload an exported chat (.zip). The backend only reads it: messages, files, contact cards, amounts and Trip.com itineraries, by fixed rules with no AI.
+- The person answers what needs deciding (traveler, flight, each amount, what we pay, our pieces), then edits a preview. Only then are records created, through the same endpoints as the forms.
+- Imported messages keep their sender's name and time (`chat_messages.author_name`), once per ticket or shipment. The person importing says which team member each sender is, if any; a matched message is that member's (`author_mapped`) and stays marked as imported. Exports have no time zone, so times are read as the importer's.
+- **Shipments**: the export also gives pieces, weight and charges. The flight must already exist. A customer's existing shipment on it gets only the files and chat.
 
 ## Attachments, chat and live updates (phase 6)
 - **Attachments**: JPG, PNG, WebP or PDF up to 10 MB, 50 per record, on a shipment, ticket, traveler or payment. Archived, never deleted. A file is listed only after storage confirms its size.

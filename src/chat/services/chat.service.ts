@@ -1,13 +1,15 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
-import { QueryTypes, type Transaction } from 'sequelize';
+import { Op, QueryTypes, type Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
+import { AuditService } from '../../audit/audit.service.js';
 import type { Principal } from '../../auth/auth.types.js';
 import { ApiError } from '../../common/api-error.js';
 import { paginate } from '../../common/pagination/index.js';
 import {
   ChatMessage,
   ChatRead,
+  Membership,
   Shipment,
   Ticket,
   User,
@@ -16,7 +18,7 @@ import {
 import { TenantDb } from '../../database/tenant-db.service.js';
 import { RealtimeBus } from '../../realtime/realtime-bus.service.js';
 import type { ChatRef } from '../../realtime/realtime.types.js';
-import type { ListMessagesQuery } from '../schemas/chat.schemas.js';
+import type { ImportMessagesDto, ListMessagesQuery } from '../schemas/chat.schemas.js';
 import type { MessagePage, MessageView } from '../types/chat.types.js';
 
 /** Where each kind of chat lives. The column names go into SQL, so they come only from here. */
@@ -32,11 +34,13 @@ export class ChatService {
     private readonly db: TenantDb,
     private readonly sequelize: Sequelize,
     private readonly bus: RealtimeBus,
+    private readonly audit: AuditService,
     @InjectModel(ChatMessage) private readonly messages: typeof ChatMessage,
     @InjectModel(ChatRead) private readonly reads: typeof ChatRead,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
     @InjectModel(Ticket) private readonly tickets: typeof Ticket,
     @InjectModel(User) private readonly users: typeof User,
+    @InjectModel(Membership) private readonly memberships: typeof Membership,
   ) {}
 
   list(actor: Principal, chat: ChatRef, query: ListMessagesQuery): Promise<MessagePage> {
@@ -86,6 +90,54 @@ export class ChatService {
     });
     await this.bus.emit(actor.tenantId, 'message:new', message);
     return message;
+  }
+
+  /** Adds a record's history from another app, once, keeping each sender and time. */
+  async importMessages(
+    actor: Principal,
+    chat: ChatRef,
+    messages: ImportMessagesDto['messages'],
+  ): Promise<{ imported: number }> {
+    const { attribute } = COLUMNS[chat.targetType];
+    await this.run(actor, async (tx) => {
+      await this.assertExists(actor, chat, tx);
+      const earlier = await this.messages.count({
+        where: {
+          tenantId: actor.tenantId,
+          [attribute]: chat.targetId,
+          authorName: { [Op.ne]: null },
+        },
+        transaction: tx,
+      });
+      if (earlier) throw new ApiError(HttpStatus.CONFLICT, 'CHAT_ALREADY_IMPORTED');
+      const senders = await this.assertStaff(actor, messages, tx);
+      await this.messages.bulkCreate(
+        messages.map((m, index) => ({
+          tenantId: actor.tenantId,
+          [attribute]: chat.targetId,
+          authorId: m.userId ?? actor.userId,
+          authorName: m.author,
+          authorMapped: !!m.userId,
+          body: m.body,
+          // Exports stop at the minute; the milliseconds keep the order within it.
+          createdAt: new Date(Math.floor(Date.parse(m.sentAt) / 60_000) * 60_000 + index),
+        })),
+        { transaction: tx },
+      );
+      await this.audit.record(
+        {
+          action: 'chat.imported',
+          tenantId: actor.tenantId,
+          actorUserId: actor.userId,
+          targetType: chat.targetType,
+          targetId: chat.targetId,
+          metadata: { messages: messages.length, senders },
+        },
+        tx,
+      );
+      await this.touch(actor, chat, tx);
+    });
+    return { imported: messages.length };
   }
 
   async markRead(actor: Principal, chat: ChatRef): Promise<void> {
@@ -157,12 +209,31 @@ export class ChatService {
     return new Map(users.map((u) => [u.id, u.fullName]));
   }
 
+  /** Only this company's team can be named as a sender: customers never take part in chats. */
+  private async assertStaff(
+    actor: Principal,
+    messages: ImportMessagesDto['messages'],
+    tx: Transaction,
+  ): Promise<string[]> {
+    const ids = [...new Set(messages.flatMap((m) => m.userId ?? []))];
+    if (!ids.length) return ids;
+    const found = await this.memberships.count({
+      where: { tenantId: actor.tenantId, userId: ids, role: { [Op.ne]: 'customer' } },
+      transaction: tx,
+    });
+    if (found !== ids.length) throw new ApiError(HttpStatus.BAD_REQUEST, 'IMPORT_UNKNOWN_SENDER');
+    return ids;
+  }
+
   private view(chat: ChatRef, row: ChatMessage, name: string): MessageView {
     return {
       ...chat,
       id: row.id,
       body: row.body,
-      author: { id: row.authorId, name },
+      imported: !!row.authorName,
+      mapped: row.authorMapped,
+      // A matched sender shows under their account's name.
+      author: { id: row.authorId, name: row.authorMapped ? name : (row.authorName ?? name) },
       createdAt: row.createdAt,
     };
   }

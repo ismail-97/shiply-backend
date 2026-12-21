@@ -4,6 +4,10 @@ import type { ChatRef } from '../../realtime/realtime.types.js';
 export type MessageView = ChatRef & {
   id: string;
   body: string;
+  /** Brought in from another app: the name is the original sender's. */
+  imported: boolean;
+  /** The imported sender was matched to the author's account. */
+  mapped: boolean;
   author: { id: string; name: string };
   createdAt: Date;
 };

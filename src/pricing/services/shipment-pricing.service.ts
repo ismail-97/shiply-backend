@@ -38,8 +38,8 @@ export class ShipmentPricingService {
         throw new ApiError(HttpStatus.CONFLICT, 'SHIPMENT_PRICE_LOCKED');
       const empty = !dto.overrides.length && !dto.adjustments.length;
       // Amounts are meaningless without the currency they were typed in.
-      const currency = (await this.quotes.quote(row, tx)).currency;
-      await row.update({ manualPricing: empty ? null : { currency, ...dto } }, { transaction: tx });
+      const currency = dto.currency ?? (await this.quotes.quote(row, tx)).currency;
+      await row.update({ manualPricing: empty ? null : { ...dto, currency } }, { transaction: tx });
       const quote = await this.quotes.quote(row, tx);
       if (quote.total !== null && quote.total < 0)
         throw new ApiError(HttpStatus.BAD_REQUEST, 'INVALID_TOTAL');
