@@ -5,7 +5,7 @@ import { listQuerySchema } from '../../../common/pagination/schemas/list-query.s
 export const listMessagesQuerySchema = listQuerySchema(['created']);
 export type ListMessagesQuery = z.infer<typeof listMessagesQuerySchema>;
 
-export const MAX_CHAT_FILE_BYTES = 50 * 1024 * 1024;
+export const MAX_CHAT_FILE_BYTES = 5 * 1024 * 1024;
 export const MAX_FILES_PER_MESSAGE = 10;
 
 /** Nothing a browser would run: no HTML, SVG or scripts. */

@@ -259,7 +259,7 @@ describe('attachments, chat and realtime (e2e)', () => {
 
       const html = { ...video, contentType: 'text/html' };
       await post(c.token, `${path}/files`, html, 400);
-      await post(c.token, `${path}/files`, { ...video, size: 51 * 1024 * 1024 }, 400);
+      await post(c.token, `${path}/files`, { ...video, size: 6 * 1024 * 1024 }, 400);
       await post(c.token, path, {}, 400);
 
       const { id } = await post(c.token, `${path}/files`, video);
