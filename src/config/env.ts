@@ -13,8 +13,15 @@ export const envSchema = z
       error: 'NODE_ENV must be set to development, test or production',
     }),
     PORT: z.coerce.number().int().positive().default(3000),
-    /** Set to true when running behind a reverse proxy / load balancer so req.ip is the client IP. */
-    TRUST_PROXY: boolString('false'),
+    /**
+     * How many reverse proxies sit in front of the app, so req.ip is the client and not a proxy.
+     * 0 = none; Vercel then Railway = 2. 'true' and 'false' still work (1 and 0).
+     */
+    TRUST_PROXY: z
+      .string()
+      .default('0')
+      .transform((v) => (v === 'true' ? 1 : v === 'false' ? 0 : Number(v)))
+      .pipe(z.number().int().min(0).max(5)),
 
     DATABASE_URL: z.string().url(),
     DATABASE_MIGRATION_URL: z.string().url().optional(),

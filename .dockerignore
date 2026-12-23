@@ -5,7 +5,7 @@
 node_modules
 dist
 coverage
-deploy
+backup
 test
 *.log
 *.tsbuildinfo

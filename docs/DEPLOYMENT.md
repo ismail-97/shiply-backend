@@ -1,22 +1,34 @@
-# Deploying Shiply to one server
+# Deploying Shiply: Vercel and Railway
 
-Caddy (HTTPS), the frontend, the backend, Postgres and Redis run with Docker Compose. Files live in
-Cloudflare R2 and email goes through Loops.
+```
+Browser ──► Vercel (frontend) ── /api/* rewritten ──► Railway: backend ──► Postgres, Redis (private network)
+   └────────── live updates (WebSocket) go straight to ──► Railway: backend
+                              files go straight to ──► Cloudflare R2        email: Loops
+```
+
+- **Vercel** runs the frontend. It forwards `/api/*` to the backend, so the sign-in cookie belongs to
+  the frontend's own domain.
+- **Railway** runs the backend, Postgres, Redis and a scheduled backup job.
+- **Cloudflare R2** holds uploaded files (and the backups). **Loops** sends email.
 
 ## Before you start
-- A Linux server (2 GB of memory or more: the images are built on it) with Docker and its compose
-  plugin. Open ports 80 and 443 only.
-- A domain whose DNS `A` record points at the server.
-- A private R2 bucket and an API token limited to reading and writing that bucket.
+- A domain you control, for example `app.example.com` (frontend) and `api.example.com` (backend).
+- **Vercel Pro**: the free Hobby plan is for non-commercial use.
+- A Railway account on a paid plan.
+- Cloudflare R2: two private buckets, ideally in two different Cloudflare accounts: `live` for files
+  and `backup` for the backups (see "Backups"). Each gets its own API token limited to that bucket
+  (Object Read & Write).
 - A Loops account with the four transactional emails (see `.env.example`).
+- A [Healthchecks.io](https://healthchecks.io) account (free) for the backup monitors, and any uptime
+  monitor for the health check.
 
-### R2 bucket CORS
-The browser uploads straight to the bucket, so it needs this rule:
+### R2 live bucket CORS
+The browser uploads and plays files straight from the bucket, so it needs this rule:
 
 ```json
 [
   {
-    "AllowedOrigins": ["https://shiply.example.com"],
+    "AllowedOrigins": ["https://app.example.com"],
     "AllowedMethods": ["GET", "PUT"],
     "AllowedHeaders": ["content-type"],
     "MaxAgeSeconds": 3600
@@ -24,56 +36,149 @@ The browser uploads straight to the bucket, so it needs this rule:
 ]
 ```
 
-## First deployment
-```sh
-git clone git@github.com:ismail-97/shiply-backend.git backend
-git clone git@github.com:ismail-97/shiply-frontend.git frontend
-cd backend/deploy
-cp env.example .env          # fill it in
-chmod 600 .env
-docker compose --env-file .env up -d --build
-docker compose --env-file .env ps
-curl https://shiply.example.com/api/health/ready
-```
+## Railway
+Create one project with these services. Pick a region near your users (for Turkey and Egypt, the
+Europe one) and put every service in it.
 
-The database passwords are set when the database is first created; changing `.env` later does not
-change them.
+| Service | What it is | Settings |
+| --- | --- | --- |
+| `Postgres` | Railway's Postgres template | Nothing to change. |
+| `Redis` | Railway's Redis template | Nothing to change. |
+| `backend` | This repository | Root directory `/`. Railway reads `railway.json`: it builds the `Dockerfile`, runs the migrations before each start and checks `/health`. Add a custom domain `api.example.com`. |
+| `backup` | This repository | Root directory `/backup`. Railway reads `backup/railway.json`: a job that runs daily at 03:15 UTC and exits. No public domain. |
+
+Names matter below: the references use the service names `Postgres`, `Redis` and `backend`.
+
+### Variables for `backend`
+`PORT` is set by Railway. Passwords that go inside a URL must be letters and digits only
+(`openssl rand -hex 24`).
+
+| Variable | Value |
+| --- | --- |
+| `NODE_ENV` | `production` |
+| `TRUST_PROXY` | `2` (Vercel, then Railway's own proxy) |
+| `FRONTEND_URL` | `https://app.example.com` (no trailing path) |
+| `APP_DB_PASSWORD` | a new password for the app's database role |
+| `DATABASE_URL` | `postgresql://shiply_app:${{APP_DB_PASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/${{Postgres.PGDATABASE}}` |
+| `DATABASE_MIGRATION_URL` | `${{Postgres.DATABASE_URL}}` |
+| `REDIS_URL` | `${{Redis.REDIS_URL}}` |
+| `JWT_ACCESS_SECRET` | `openssl rand -base64 48` |
+| `S3_ENDPOINT` | `https://<account-id>.r2.cloudflarestorage.com` |
+| `S3_REGION` | `auto` |
+| `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | the live bucket and its token |
+| `LOOPS_API_KEY`, `LOOPS_TEMPLATE_VERIFY_EMAIL`, `LOOPS_TEMPLATE_RESET_PASSWORD`, `LOOPS_TEMPLATE_PASSWORD_CHANGED`, `LOOPS_TEMPLATE_INVITATION` | from Loops |
+
+The app signs in as `shiply_app`, which cannot bypass row-level security. `DATABASE_MIGRATION_URL`
+is the database owner and is used only by the pre-deploy step, but Railway gives it to the running
+service too (see "Known limits").
+
+### Variables for `backup`
+| Variable | Value |
+| --- | --- |
+| `DATABASE_MIGRATION_URL` | `${{Postgres.DATABASE_URL}}` (the owner: the app role cannot see rows past row-level security) |
+| `S3_ENDPOINT`, `S3_BUCKET`, `S3_ACCESS_KEY_ID`, `S3_SECRET_ACCESS_KEY` | the same as `backend`: `${{backend.S3_ENDPOINT}}` and so on |
+| `BACKUP_S3_ENDPOINT`, `BACKUP_S3_BUCKET`, `BACKUP_S3_ACCESS_KEY_ID`, `BACKUP_S3_SECRET_ACCESS_KEY` | the backup bucket and its token |
+| `HEALTHCHECK_DATABASE_URL`, `HEALTHCHECK_FILES_URL` | the ping URLs of two Healthchecks.io checks |
+
+## Vercel
+Import the frontend repository. These are read **at build time**, so changing one needs a redeploy:
+
+| Variable | Value |
+| --- | --- |
+| `BACKEND_URL` | `https://api.example.com` |
+| `NEXT_PUBLIC_SOCKET_URL` | `https://api.example.com` |
+| `STORAGE_ORIGIN` | the R2 endpoint, `https://<account-id>.r2.cloudflarestorage.com` |
+
+Add the domain `app.example.com`. Live updates only work on that domain: the backend allows sockets
+from `FRONTEND_URL` and nothing else, so Vercel's preview URLs have no live chat.
+
+## First deployment
+1. Create the Railway project and the four services above, with their variables.
+2. Deploy `backend`. Before it starts, Railway runs `scripts/setup-roles.mjs` (creates the
+   `shiply_app` role) and `scripts/migrate.mjs up` (the schema).
+3. Check `https://api.example.com/health/ready` answers `ok` for the database, Redis and storage.
+4. Deploy the frontend on Vercel.
+5. Run the `backup` service once by hand (Railway: Deploy / Run now) and check both monitors turn green.
+6. Run through "After the first deployment".
+
+## After the first deployment
+These depend on how Vercel and Railway forward requests, so check them once on the real thing:
+- **Visitor address.** Sign in with a wrong password from your phone, then look at the newest
+  `login.failed` row in `audit_logs`: `ip` must be your phone's address. If it is a Vercel or Railway
+  address, `TRUST_PROXY` is wrong, and everyone would share one rate-limit budget. If a header you
+  invent shows up as the address, it is too high.
+- **Large import.** Import a 30 to 40 MB WhatsApp zip. It goes through the Vercel rewrite, which has
+  body-size limits that depend on the plan. If it fails, the upload has to go straight to the backend.
+- **Live chat.** Open one shipment in two browsers; a message should appear in both without a reload.
+- **Files.** Upload a picture to a shipment and send a video in the chat.
 
 ## Updating
-```sh
-cd backend/deploy
-./backup.sh
-git -C .. pull && git -C ../../frontend pull
-docker compose --env-file .env up -d --build
-```
-Migrations run by themselves before the new backend starts. There is no automatic rollback: to go
-back, check out the previous commits and, if a migration ran, restore the backup taken above.
+Push to `main`: Railway and Vercel build and deploy by themselves. Migrations run before the new
+backend starts, and the old one keeps serving until the new one passes `/health`. There is no
+automatic rollback: redeploy the previous deployment from Railway or Vercel, and if a migration ran,
+restore the database (see "Restoring").
 
-The domain and the storage address are built into the frontend, so changing either needs `--build`.
-
-## Health and logs
-- `GET /api/health`: the backend process answers.
-- `GET /api/health/ready`: database, Redis and storage are reachable (503 otherwise). Point an uptime
-  monitor here: nothing on the server tells you when it is down.
-- `docker compose --env-file .env logs -f backend` shows one JSON object per line;
-  `... logs -f caddy` shows each request. Docker keeps 50 MB per service.
+## Health and monitoring
+- `GET /health`: the process answers. `GET /health/ready`: database, Redis and storage are reachable
+  (503 otherwise). Point an uptime monitor at `https://api.example.com/health/ready`.
+- Logs: Railway's log view shows one JSON object per line. Railway does not alert you on errors, so
+  the uptime monitor and the two backup monitors are what tell you something is wrong.
 
 ## Backups
-`deploy/backup.sh` writes a dump to `deploy/backups/` and keeps the newest 14. Schedule it daily:
+Railway's Postgres is a database in a container on a disk. It is not a managed database with
+point-in-time restore or an automatic standby, so our own backup job is the safety net.
 
-```cron
-15 3 * * * /home/deploy/backend/deploy/backup.sh >> /home/deploy/backup.log 2>&1
-```
+| What | Where it goes |
+| --- | --- |
+| The database | A dump (`pg_dump`, checked with `pg_restore --list`, size compared after upload) in `dumps/` of the backup bucket, once a day |
+| The uploaded files | `files/` in the backup bucket, once a day. Only added and updated: a file deleted from the live bucket stays in the backup |
 
-A backup on the same server does not survive losing the server: copy the dumps elsewhere (for
-example to a second R2 bucket with `rclone`). Keep a copy of `deploy/.env` somewhere safe too.
-Uploaded files are not in the dumps; they stay in R2.
+Each part reports to its own Healthchecks.io check, which emails you when a ping is late, missing or
+marked failed. The job exits with an error if either part failed.
 
-To restore: `./restore.sh backups/<file>.dump`. Practise it once before you need it.
+### One-time setup
+1. Create the backup bucket and token, and the two Healthchecks.io checks (period 1 day, a grace time
+   of a few hours, your email as the contact). Put them into the `backup` service's variables.
+2. In the backup bucket's settings add a lifecycle rule that deletes objects under `dumps/` after 30
+   days. The job never deletes anything from the backup bucket.
+3. Also turn on Railway's own scheduled volume backups for the `Postgres` service, if your plan has
+   them. They are a second, independent copy and are quick to restore.
+
+### Protecting the backup
+R2 tokens cannot forbid deleting, so anyone holding the backup token can delete the backup, and the
+`backup` service holds it. Keep the backup bucket in a different Cloudflare account from the live
+one and, where your plan offers them, turn on bucket lock rules (a retention period) for it.
+
+### Restoring
+Practise this once before you need it. Use a copy of the database, not the live one.
+
+- **Database.** The restore script lives in the backup image. Railway's private network is not
+  reachable from your computer, so turn on the `Postgres` service's public TCP proxy for the
+  duration and use its public URL:
+  ```sh
+  docker build -t shiply-backup backup
+  docker run -it --rm -e BACKUP_S3_ENDPOINT=... -e BACKUP_S3_BUCKET=... \
+    -e BACKUP_S3_ACCESS_KEY_ID=... -e BACKUP_S3_SECRET_ACCESS_KEY=... \
+    shiply-backup restore.sh                     # lists the dumps
+  docker run -it --rm <the same four, plus> -e DATABASE_MIGRATION_URL=<public URL> \
+    shiply-backup restore.sh <dump name>         # restores it
+  ```
+  Stop the `backend` service first, and start it again afterwards. Everything written after the dump
+  is lost. Turn the TCP proxy off again.
+- **Files.** `rclone copy backup:<backup bucket>/files live:<live bucket>`, with the two remotes set
+  up as in `backup/backup.sh`.
+
+Keep a copy of the Railway and Vercel variables somewhere safe: without them the passwords and
+secrets are gone.
 
 ## Known limits
-- One server: an update or a reboot is a short outage.
+- The backend's runtime has `DATABASE_MIGRATION_URL` (the database owner) in its environment, because
+  Railway gives a service's variables to its pre-deploy step and to the running app alike. If someone
+  could run code inside the backend, they could use it to bypass row-level security. The app does not
+  read it, and moving migrations to a separate service would remove the exposure.
+- One backend instance and one database: a deploy or a database restart is a short outage.
+- Backups run once a day: up to a day of changes is lost if the database is lost.
 - Unfinished uploads are not cleaned up, and a failed email is logged but not retried.
 - The audit log is written after the change it records, not in the same transaction.
-- `pnpm audit` reports two moderate issues inside Sequelize's dependencies (`uuid`, `glob`). Neither
-  affected function is used here; re-check when Sequelize is updated.
+- `pnpm audit` reports three moderate issues inside Sequelize and Umzug dependencies (`uuid`, `glob`,
+  `semver`). None of the affected functions is used here; re-check when they are updated.

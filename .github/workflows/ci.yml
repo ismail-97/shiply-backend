@@ -46,3 +46,12 @@ jobs:
       - name: Postgres logs on failure
         if: failure() && hashFiles('.env') != ''
         run: docker compose logs postgres
+
+  # Railway builds these images on every push, so a broken build has to show up here first.
+  image:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+      - run: docker build .
+      - run: docker build backup

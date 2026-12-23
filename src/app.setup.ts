@@ -10,9 +10,9 @@ import type { Env } from './config/env.js';
 /** Shared by main.ts and the e2e tests so both run the same HTTP pipeline. */
 export function configureApp(app: INestApplication): void {
   const config = app.get<ConfigService<Env, true>>(ConfigService);
-  if (config.get('TRUST_PROXY', { infer: true })) {
-    (app.getHttpAdapter().getInstance() as Express).set('trust proxy', 1); // one proxy hop: req.ip = real client
-  }
+  const proxies = config.get('TRUST_PROXY', { infer: true });
+  // Trusting too few hops makes every user share a proxy's address; too many lets a client spoof theirs.
+  if (proxies > 0) (app.getHttpAdapter().getInstance() as Express).set('trust proxy', proxies);
   app.use(helmet());
   app.use(cookieParser());
   // The default of 100 kB is too small for an imported chat.
