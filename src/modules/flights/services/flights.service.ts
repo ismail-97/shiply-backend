@@ -93,6 +93,28 @@ export class FlightsService extends ArchivableCrudService<
     if (carried) throw new ApiError(HttpStatus.CONFLICT, 'FLIGHT_HAS_SHIPMENTS');
   }
 
+  /**
+   * Live flights for the dashboard, inside the caller's transaction: from `day` on (soonest first), or
+   * before it (latest first). `day` is midnight of an airport wall-clock date.
+   */
+  async fromDay(
+    tx: Transaction,
+    day: Date,
+    side: 'from' | 'before',
+    limit: number,
+  ): Promise<FlightView[]> {
+    const rows = await this.model.findAll({
+      where: {
+        archivedAt: null,
+        departsAt: side === 'from' ? { [Op.gte]: day } : { [Op.lt]: day },
+      },
+      order: [['departsAt', side === 'from' ? 'ASC' : 'DESC']],
+      limit,
+      transaction: tx,
+    });
+    return this.toViews(rows, tx);
+  }
+
   protected listFilters(query: ArchivableListQuery): Promise<WhereOptions[]> {
     const { when, airlineId } = query as ListFlightsQuery;
     const filters: WhereOptions[] = [];

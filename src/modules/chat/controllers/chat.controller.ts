@@ -1,4 +1,5 @@
 import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { fileUrlQuerySchema, type FileUrlQuery } from '../../storage/schemas/file-url.schemas.js';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
 import type { Principal } from '../../auth/auth.types.js';
@@ -127,8 +128,12 @@ export class ChatController {
 
   @Can(AccessPolicy, 'operate')
   @Get('chat-files/:id/url')
-  fileUrl(@CurrentUser() user: Principal, @Param('id', { schema: idParamSchema }) id: string) {
-    return this.files.url(user, id);
+  fileUrl(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Query({ schema: fileUrlQuerySchema }) query: FileUrlQuery,
+  ) {
+    return this.files.url(user, id, query.inline);
   }
 
   @Can(AccessPolicy, 'operate')

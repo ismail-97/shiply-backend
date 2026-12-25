@@ -182,6 +182,9 @@ describe('attachments, chat and realtime (e2e)', () => {
       expect(item).toMatchObject({ id, fileName: 'photo.jpg', shared: false, createdBy: 'Owner' });
       expect(item.previewUrl).toContain('/get/');
       expect((await get(c.token, `/attachments/${id}/url`)).url).toContain('/save/');
+      // Asked to show the file, the link opens it in the browser instead of saving it.
+      expect((await get(c.token, `/attachments/${id}/url?inline=true`)).url).toContain('/get/');
+      await get(c.token, `/attachments/${id}/url?inline=maybe`, 400);
 
       await post(c.token, `/attachments/${id}/archive`, {}, 200);
       expect((await get(c.token, list)).items).toEqual([]);
@@ -279,6 +282,7 @@ describe('attachments, chat and realtime (e2e)', () => {
       const [message] = (await get(editor, path)).items;
       expect(message.files[0].previewUrl).toContain('/get/');
       expect((await get(editor, `/chat-files/${id}/url`)).url).toContain('/save/');
+      expect((await get(editor, `/chat-files/${id}/url?inline=true`)).url).toContain('/get/');
       await get((await company()).token, `/chat-files/${id}/url`, 404);
       await get(await customerOf(c), `/chat-files/${id}/url`, 403);
       // Chat files are not the record's files, so the customer can never be given them.

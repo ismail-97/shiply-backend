@@ -131,10 +131,10 @@ export class AttachmentsService {
     return view;
   }
 
-  async url(actor: Principal, id: string): Promise<{ url: string }> {
+  async url(actor: Principal, id: string, inline = false): Promise<{ url: string }> {
     const row = await this.run(actor, (tx) => this.mustFind(actor, id, tx));
     if (!row.uploadedAt) throw new ApiError(HttpStatus.NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
-    return { url: await this.storage.saveUrl(row.storageKey, row.fileName) };
+    return { url: await this.openOrSave(row, inline) };
   }
 
   async setShared(
@@ -187,7 +187,12 @@ export class AttachmentsService {
     });
   }
 
-  async portalUrl(actor: Principal, shipmentId: string, id: string): Promise<{ url: string }> {
+  async portalUrl(
+    actor: Principal,
+    shipmentId: string,
+    id: string,
+    inline = false,
+  ): Promise<{ url: string }> {
     const row = await this.run(actor, async (tx) => {
       await this.assertOwnShipment(actor, shipmentId, tx);
       return this.attachments.findOne({
@@ -196,7 +201,14 @@ export class AttachmentsService {
       });
     });
     if (!row) throw new ApiError(HttpStatus.NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
-    return { url: await this.storage.saveUrl(row.storageKey, row.fileName) };
+    return { url: await this.openOrSave(row, inline) };
+  }
+
+  /** Every type allowed here (pictures and PDF) is safe to show in the browser. */
+  private openOrSave(row: Attachment, inline: boolean): Promise<string> {
+    return inline
+      ? this.storage.downloadUrl(row.storageKey, row.fileName)
+      : this.storage.saveUrl(row.storageKey, row.fileName);
   }
 
   private portalScope(actor: Principal, shipmentId: string) {

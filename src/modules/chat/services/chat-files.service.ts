@@ -14,6 +14,8 @@ import type { ChatFileView } from '../types/chat.types.js';
 /** Long enough to watch a video in a chat left open. */
 const PREVIEW_SECONDS = 3600;
 const SHOWN_IN_PLACE = /^(image|video|audio)\//;
+/** What a browser can show in its own window without running anything. */
+const OPENS_IN_BROWSER = /^(image|video|audio)\/|^application\/pdf$/;
 
 /** The files sent in chats. ChatService decides who may reach which chat. */
 @Injectable()
@@ -95,12 +97,17 @@ export class ChatFilesService {
     return byMessage;
   }
 
-  async url(actor: Principal, id: string): Promise<{ url: string }> {
+  async url(actor: Principal, id: string, inline = false): Promise<{ url: string }> {
     const row = await this.db.run({ tenantId: actor.tenantId, userId: actor.userId }, (tx) =>
       this.files.findOne({ where: { id, tenantId: actor.tenantId }, transaction: tx }),
     );
     if (!row?.messageId) throw new ApiError(HttpStatus.NOT_FOUND, 'CHAT_FILE_NOT_FOUND');
-    return { url: await this.storage.saveUrl(row.storageKey, row.fileName) };
+    const show = inline && OPENS_IN_BROWSER.test(row.contentType);
+    return {
+      url: show
+        ? await this.storage.downloadUrl(row.storageKey, row.fileName)
+        : await this.storage.saveUrl(row.storageKey, row.fileName),
+    };
   }
 
   private async view(r: ChatFile): Promise<ChatFileView> {

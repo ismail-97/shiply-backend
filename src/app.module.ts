@@ -20,6 +20,7 @@ import { SettingsModule } from './modules/settings/settings.module.js';
 import { AttachmentsModule } from './modules/attachments/attachments.module.js';
 import { CostsModule } from './modules/costs/costs.module.js';
 import { ReportsModule } from './modules/reports/reports.module.js';
+import { DashboardModule } from './modules/dashboard/dashboard.module.js';
 import { ImportsModule } from './modules/imports/imports.module.js';
 import { ChatModule } from './modules/chat/chat.module.js';
 import { RealtimeBusModule } from './modules/realtime/realtime-bus.module.js';
@@ -105,6 +106,7 @@ function bodyEmail(req: Record<string, any>): string | null {
     ImportsModule,
     CostsModule,
     ReportsModule,
+    DashboardModule,
     RealtimeModule,
     HealthModule,
   ],

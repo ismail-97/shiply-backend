@@ -4,6 +4,7 @@ import { Can } from '@nestjs/authorization';
 import type { Request } from 'express';
 import type { Principal } from '../../auth/auth.types.js';
 import { clientMeta } from '../../../common/client-meta.js';
+import { fileUrlQuerySchema, type FileUrlQuery } from '../../storage/schemas/file-url.schemas.js';
 import { idParamSchema } from '../../../common/master-data/schemas/master.schemas.js';
 import { AccessPolicy } from '../../../common/permissions/policies/access.policy.js';
 import {
@@ -52,8 +53,12 @@ export class AttachmentsController {
 
   @Can(AccessPolicy, 'operate')
   @Get(':id/url')
-  url(@CurrentUser() user: Principal, @Param('id', { schema: idParamSchema }) id: string) {
-    return this.service.url(user, id);
+  url(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Query({ schema: fileUrlQuerySchema }) query: FileUrlQuery,
+  ) {
+    return this.service.url(user, id, query.inline);
   }
 
   @Can(AccessPolicy, 'operate')

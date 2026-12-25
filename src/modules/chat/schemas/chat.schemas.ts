@@ -20,6 +20,7 @@ export const CHAT_FILE_TYPES = [
   'audio/mpeg',
   'audio/mp4',
   'audio/ogg',
+  'audio/webm',
   'audio/wav',
   'application/pdf',
   'application/msword',

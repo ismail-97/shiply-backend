@@ -9,5 +9,6 @@ import { FlightsService } from './services/flights.service.js';
   imports: [SequelizeModule.forFeature([Flight, Airline, TicketLeg, Shipment])],
   controllers: [FlightsController],
   providers: [FlightsService, LegLoadService],
+  exports: [FlightsService],
 })
 export class FlightsModule {}

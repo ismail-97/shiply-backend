@@ -1,0 +1,93 @@
+import { Injectable } from '@nestjs/common';
+import { QueryTypes, type Transaction } from 'sequelize';
+import { Sequelize } from 'sequelize-typescript';
+import type { Principal } from '../../auth/auth.types.js';
+import { SHIPMENT_STATUSES } from '../../../database/models/index.js';
+import { TenantDb } from '../../../database/tenant-db.service.js';
+import { FlightsService } from '../../flights/services/flights.service.js';
+import type { FlightView } from '../../flights/types/flights.types.js';
+import type { DashboardQuery } from '../schemas/dashboard.schemas.js';
+import type { DashboardFlight, DashboardView, OpenStatus } from '../types/dashboard.types.js';
+
+/** Each half of the dashboard grows to this many flights. */
+const MAX_UPCOMING = 10;
+const RECENT = 10;
+
+const OPEN_STATUSES = SHIPMENT_STATUSES.filter((s): s is OpenStatus => s !== 'delivered');
+
+/** What the staff landing page shows: flights to prepare for, and where the shipments stand. */
+@Injectable()
+export class DashboardService {
+  constructor(
+    private readonly db: TenantDb,
+    private readonly sequelize: Sequelize,
+    private readonly flights: FlightsService,
+  ) {}
+
+  get(actor: Principal, { today }: DashboardQuery): Promise<DashboardView> {
+    return this.db.run({ tenantId: actor.tenantId, userId: actor.userId }, async (tx) => {
+      // One connection per transaction: the queries run one after another.
+      const soon = await this.flights.fromDay(tx, today, 'from', MAX_UPCOMING);
+      const recent = await this.flights.fromDay(tx, today, 'before', RECENT);
+      const flightIds = [...soon, ...recent].map((f) => f.id);
+      const shipmentsOf = await this.shipmentsPerFlight(actor.tenantId, flightIds, tx);
+      const byStatus = await this.countByStatus(actor.tenantId, tx);
+      const payments = await this.countUnpaid(actor.tenantId, tx);
+      const view = (f: FlightView): DashboardFlight => ({
+        id: f.id,
+        flightNumber: f.flightNumber,
+        airlineName: f.airline.name,
+        originCity: f.originCity,
+        destinationCity: f.destinationCity,
+        departsAt: f.departsAt,
+        travelers: f.travelers,
+        shipments: shipmentsOf.get(f.id) ?? 0,
+        loadKg: f.loadKg,
+        capacityKg: f.capacityKg,
+      });
+      return { soon: soon.map(view), recent: recent.map(view), byStatus, payments };
+    });
+  }
+
+  private async shipmentsPerFlight(
+    tenantId: string,
+    flightIds: string[],
+    tx: Transaction,
+  ): Promise<Map<string, number>> {
+    if (flightIds.length === 0) return new Map();
+    const rows = await this.sequelize.query<{ flight_id: string; n: string }>(
+      `SELECT l.flight_id, count(*) AS n
+         FROM shipments s JOIN ticket_legs l ON l.id = s.ticket_leg_id
+        WHERE s.tenant_id = :tenantId AND s.archived_at IS NULL AND l.flight_id IN (:flightIds)
+        GROUP BY l.flight_id`,
+      { replacements: { tenantId, flightIds }, type: QueryTypes.SELECT, transaction: tx },
+    );
+    return new Map(rows.map((r) => [r.flight_id, Number(r.n)]));
+  }
+
+  private async countByStatus(tenantId: string, tx: Transaction) {
+    const rows = await this.sequelize.query<{ status: OpenStatus; n: string }>(
+      `SELECT status, count(*) AS n FROM shipments
+        WHERE tenant_id = :tenantId AND archived_at IS NULL AND status <> 'delivered'
+        GROUP BY status`,
+      { replacements: { tenantId }, type: QueryTypes.SELECT, transaction: tx },
+    );
+    const counts = Object.fromEntries(OPEN_STATUSES.map((s) => [s, 0])) as Record<
+      OpenStatus,
+      number
+    >;
+    for (const r of rows) counts[r.status] = Number(r.n);
+    return counts;
+  }
+
+  private async countUnpaid(tenantId: string, tx: Transaction) {
+    const rows = await this.sequelize.query<{ payment_status: 'unpaid' | 'partial'; n: string }>(
+      `SELECT payment_status, count(*) AS n FROM shipments
+        WHERE tenant_id = :tenantId AND archived_at IS NULL AND payment_status <> 'paid'
+        GROUP BY payment_status`,
+      { replacements: { tenantId }, type: QueryTypes.SELECT, transaction: tx },
+    );
+    const count = (s: string) => Number(rows.find((r) => r.payment_status === s)?.n ?? 0);
+    return { unpaid: count('unpaid'), partial: count('partial') };
+  }
+}
