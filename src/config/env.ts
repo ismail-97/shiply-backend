@@ -44,7 +44,8 @@ export const envSchema = z
     CLEANUP_ENABLED: boolString('true'),
     UNVERIFIED_ACCOUNT_TTL_DAYS: z.coerce.number().int().min(1).max(90).default(7),
 
-    REDIS_URL: z.string().url(),
+    /** Unset (or empty) runs without Redis: single instance only. See docs/DEPLOYMENT.md. */
+    REDIS_URL: z.preprocess((v) => (v === '' ? undefined : v), z.string().url().optional()),
 
     FRONTEND_URL: z.string().url(),
 

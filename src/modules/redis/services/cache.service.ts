@@ -10,9 +10,11 @@ import { KEY_PREFIX, REDIS_CLIENT } from '../constants/redis.constants.js';
 export class CacheService {
   private readonly logger = new Logger(CacheService.name);
 
-  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
+  /** `null` when Redis is not configured: nothing is cached. */
+  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis | null) {}
 
   async get<T>(key: string): Promise<T | null> {
+    if (!this.redis) return null;
     try {
       const raw = await this.redis.get(key);
       return raw === null ? null : (JSON.parse(raw) as T);
@@ -23,6 +25,7 @@ export class CacheService {
   }
 
   async set(key: string, value: unknown, ttlSeconds: number): Promise<void> {
+    if (!this.redis) return;
     try {
       await this.redis.set(key, JSON.stringify(value), 'EX', ttlSeconds);
     } catch (err) {
@@ -32,11 +35,12 @@ export class CacheService {
 
   /** Throws on failure: callers that invalidate security-relevant entries must know it did not happen. */
   async del(...keys: string[]): Promise<void> {
-    if (keys.length > 0) await this.redis.del(...keys);
+    if (this.redis && keys.length > 0) await this.redis.del(...keys);
   }
 
   /** Deletes every key matching a glob (SCAN, never KEYS). Same strictness as `del`. */
   async delByPattern(pattern: string): Promise<void> {
+    if (!this.redis) return;
     // SCAN is not prefixed by the client: match and return the full key names.
     const stream = this.redis.scanStream({ match: KEY_PREFIX + pattern, count: 200 });
     for await (const keys of stream as AsyncIterable<string[]>) {

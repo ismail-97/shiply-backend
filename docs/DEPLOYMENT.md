@@ -61,7 +61,7 @@ Names matter below: the references use the service names `Postgres`, `Redis` and
 | `APP_DB_PASSWORD` | a new password for the app's database role |
 | `DATABASE_URL` | `postgresql://shiply_app:${{APP_DB_PASSWORD}}@${{Postgres.RAILWAY_PRIVATE_DOMAIN}}:5432/${{Postgres.PGDATABASE}}` |
 | `DATABASE_MIGRATION_URL` | `${{Postgres.DATABASE_URL}}` |
-| `REDIS_URL` | `${{Redis.REDIS_URL}}` |
+| `REDIS_URL` | `${{Redis.REDIS_URL}}`. Optional: leave it out, and remove the `Redis` service, to run without Redis (see below) |
 | `JWT_ACCESS_SECRET` | `openssl rand -base64 48` |
 | `S3_ENDPOINT` | `https://<account-id>.r2.cloudflarestorage.com` |
 | `S3_REGION` | `auto` |
@@ -118,8 +118,22 @@ backend starts, and the old one keeps serving until the new one passes `/health`
 automatic rollback: redeploy the previous deployment from Railway or Vercel, and if a migration ran,
 restore the database (see "Restoring").
 
+
+## Running without Redis
+Redis is optional. Leave `REDIS_URL` unset (or empty) and the backend starts without it, which saves
+a service. Use it only with **one backend instance**:
+
+| Feature | With Redis | Without Redis |
+| --- | --- | --- |
+| Sign-in checks | Cached for 30 s | Read from the database on every request (slower, never stale) |
+| Rate limits | Shared, survive restarts | Counted in the process, reset on every deploy or restart |
+| Live updates (chat, revoked sessions) | Reach every instance | Reach this instance only |
+| Purge of unverified accounts | One instance does it, under a lock | Runs on each instance, so keep to one |
+| `/health/ready` | Reports `redis` | No `redis` entry |
+
+Adding Redis later is only a variable: set `REDIS_URL` and redeploy.
 ## Health and monitoring
-- `GET /health`: the process answers. `GET /health/ready`: database, Redis and storage are reachable
+- `GET /health`: the process answers. `GET /health/ready`: database, Redis (when configured) and storage are reachable
   (503 otherwise). Point an uptime monitor at `https://api.example.com/health/ready`.
 - Logs: Railway's log view shows one JSON object per line. Railway does not alert you on errors, so
   the uptime monitor and the two backup monitors are what tell you something is wrong.

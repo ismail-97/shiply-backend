@@ -25,6 +25,7 @@ export function testRedisUrl(): string {
 }
 
 async function flushTestRedis(): Promise<void> {
+  if (!process.env.REDIS_URL) return; // a test running without Redis
   const redis = new Redis(testRedisUrl());
   await redis.flushdb();
   redis.disconnect();

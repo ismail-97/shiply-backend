@@ -30,7 +30,8 @@ export class AccountCleanupService implements OnApplicationBootstrap, OnApplicat
     private readonly config: ConfigService<Env, true>,
     private readonly sequelize: Sequelize,
     private readonly audit: AuditService,
-    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    /** `null` when Redis is not configured: no lock, which is safe with a single instance. */
+    @Inject(REDIS_CLIENT) private readonly redis: Redis | null,
   ) {}
 
   onApplicationBootstrap(): void {
@@ -61,8 +62,10 @@ export class AccountCleanupService implements OnApplicationBootstrap, OnApplicat
 
   private async runLocked(): Promise<void> {
     try {
-      const got = await this.redis.set(LOCK_KEY, '1', 'EX', LOCK_TTL_SECONDS, 'NX');
-      if (got !== 'OK') return;
+      if (this.redis) {
+        const got = await this.redis.set(LOCK_KEY, '1', 'EX', LOCK_TTL_SECONDS, 'NX');
+        if (got !== 'OK') return;
+      }
       await this.purgeUnverified();
     } catch (err) {
       this.logger.error('purging unverified accounts failed', err as Error);

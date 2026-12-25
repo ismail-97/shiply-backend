@@ -58,9 +58,10 @@ function bodyEmail(req: Record<string, any>): string | null {
     PermissionsModule,
     ThrottlerModule.forRootAsync({
       inject: [ConfigService, REDIS_CLIENT],
-      useFactory: (config: ConfigService<Env, true>, redis: Redis) => ({
+      useFactory: (config: ConfigService<Env, true>, redis: Redis | null) => ({
         // Counters live in Redis so every instance shares them and a restart does not reset them.
-        storage: new RedisThrottlerStorage(redis),
+        // Without Redis the default in-memory storage is used (per process).
+        storage: redis ? new RedisThrottlerStorage(redis) : undefined,
         skipIf: () => !config.get('RATE_LIMIT_ENABLED', { infer: true }),
         throttlers: [
           // Per client IP.

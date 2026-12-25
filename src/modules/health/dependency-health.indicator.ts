@@ -13,12 +13,15 @@ export class DependencyHealthIndicator {
 
   constructor(
     private readonly indicators: HealthIndicatorService,
-    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    @Inject(REDIS_CLIENT) private readonly redis: Redis | null,
     private readonly storage: StorageService,
   ) {}
 
   redisCheck() {
-    return this.check('redis', () => this.redis.ping());
+    const redis = this.redis;
+    // Not configured: nothing to check, and no "redis" entry in the report.
+    if (!redis) return Promise.resolve({});
+    return this.check('redis', () => redis.ping());
   }
 
   storageCheck() {

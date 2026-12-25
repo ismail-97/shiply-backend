@@ -24,9 +24,11 @@ export class RealtimeBus implements OnModuleInit, OnApplicationShutdown {
   private subscriber?: Redis;
   readonly messages = this.incoming.asObservable();
 
-  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis) {}
+  /** `null` when Redis is not configured: events stay inside this process (single instance). */
+  constructor(@Inject(REDIS_CLIENT) private readonly redis: Redis | null) {}
 
   async onModuleInit(): Promise<void> {
+    if (!this.redis) return;
     this.subscriber = this.redis.duplicate({
       maxRetriesPerRequest: null,
       commandTimeout: undefined,
@@ -54,6 +56,10 @@ export class RealtimeBus implements OnModuleInit, OnApplicationShutdown {
   }
 
   private async publish(message: RealtimeMessage): Promise<void> {
+    if (!this.redis) {
+      this.incoming.next(message);
+      return;
+    }
     try {
       await this.redis.publish(CHANNEL, JSON.stringify(message));
     } catch (err) {

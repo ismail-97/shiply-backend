@@ -26,11 +26,13 @@ export class SessionCache {
   private readonly logger = new Logger(SessionCache.name);
 
   constructor(
-    @Inject(REDIS_CLIENT) private readonly redis: Redis,
+    /** `null` when Redis is not configured: nothing is cached, so every request reads the database. */
+    @Inject(REDIS_CLIENT) private readonly redis: Redis | null,
     private readonly bus: RealtimeBus,
   ) {}
 
   async get(sessionId: string): Promise<Principal | null> {
+    if (!this.redis) return null;
     try {
       const raw = await this.redis.get(entryKey(sessionId));
       return raw === null ? null : (JSON.parse(raw) as Principal);
@@ -41,6 +43,7 @@ export class SessionCache {
   }
 
   async put(principal: Principal): Promise<void> {
+    if (!this.redis) return;
     const { sessionId, userId, tenantId } = principal;
     try {
       await this.redis
@@ -64,25 +67,27 @@ export class SessionCache {
 
   /** Every session of a user, in every company (logout everywhere, password reset). */
   async evictUser(userId: string): Promise<void> {
-    await this.evictFrom(() => this.redis.smembers(userIndex(userId)));
+    await this.evictFrom((r) => r.smembers(userIndex(userId)));
     await this.bus.revoke({ userId });
   }
 
   /** A user's sessions in one company (suspension, removal, role change). */
   async evictUserTenant(userId: string, tenantId: string): Promise<void> {
-    await this.evictFrom(() => this.redis.sinter(userIndex(userId), tenantIndex(tenantId)));
+    await this.evictFrom((r) => r.sinter(userIndex(userId), tenantIndex(tenantId)));
     await this.bus.revoke({ userId, tenantId });
   }
 
   /** Everyone in a company (renamed company: the name is part of the principal). */
   evictTenant(tenantId: string): Promise<void> {
-    return this.evictFrom(() => this.redis.smembers(tenantIndex(tenantId)));
+    return this.evictFrom((r) => r.smembers(tenantIndex(tenantId)));
   }
 
-  private async evictFrom(find: () => Promise<string[]>): Promise<void> {
+  private async evictFrom(find: (redis: Redis) => Promise<string[]>): Promise<void> {
+    const redis = this.redis;
+    if (!redis) return;
     try {
-      const sessionIds = await find();
-      if (sessionIds.length > 0) await this.redis.del(...sessionIds.map(entryKey));
+      const sessionIds = await find(redis);
+      if (sessionIds.length > 0) await redis.del(...sessionIds.map(entryKey));
     } catch (err) {
       this.logger.error(
         `session cache eviction failed; stale entries expire within ${PRINCIPAL_TTL_SECONDS}s`,
