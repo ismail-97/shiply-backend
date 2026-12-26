@@ -254,6 +254,45 @@ describe('attachments, chat and realtime (e2e)', () => {
       expect(page.reads).toHaveLength(2);
     });
 
+    it('lets a message answer an earlier one of the same chat', async () => {
+      const c = await company();
+      const editor = await editorOf(c);
+      const path = `/shipments/${c.shipment.id}/messages`;
+
+      const first = await post(c.token, path, { body: 'Weighed it: 12 kg' });
+      const reply = await post(editor, path, { body: 'Thanks', replyToId: first.id });
+      expect(reply.replyTo).toEqual({
+        id: first.id,
+        author: 'Owner',
+        body: 'Weighed it: 12 kg',
+        files: 0,
+      });
+      expect(first.replyTo).toBeNull();
+      const page = await get(c.token, path);
+      expect(page.items[0].replyTo).toMatchObject({ id: first.id, author: 'Owner' });
+
+      // Only a message of this chat can be answered: not another chat, company or a made-up one.
+      const ticketPath = `/tickets/${c.ticket.id}/messages`;
+      const elsewhere = await post(c.token, ticketPath, { body: 'Seat' });
+      const code = async (token: string, body: object, route = path) =>
+        (await post(token, route, body, 404)).code;
+      expect(await code(c.token, { body: 'x', replyToId: elsewhere.id })).toBe(
+        'REPLY_TARGET_NOT_FOUND',
+      );
+      expect(await code(c.token, { body: 'x', replyToId: randomUUID() })).toBe(
+        'REPLY_TARGET_NOT_FOUND',
+      );
+      const other = await company();
+      expect(
+        await code(
+          other.token,
+          { body: 'x', replyToId: first.id },
+          `/shipments/${other.shipment.id}/messages`,
+        ),
+      ).toBe('REPLY_TARGET_NOT_FOUND');
+      await post(c.token, path, { body: 'x', replyToId: 'nope' }, 400);
+    });
+
     it('carries files, with or without text, once storage has them', async () => {
       const c = await company();
       const editor = await editorOf(c);

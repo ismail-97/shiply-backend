@@ -33,5 +33,9 @@ export class ChatMessage extends Model {
   @Column(DataType.TEXT)
   body: string;
 
+  /** The earlier message of the same chat this one answers. */
+  @Column({ field: 'reply_to_id', type: DataType.UUID })
+  replyToId: string | null;
+
   declare createdAt: Date;
 }

@@ -42,6 +42,7 @@ export type ErrorCode =
   | 'IMPORT_NO_CHAT'
   | 'IMPORT_TOO_LONG'
   | 'CHAT_ALREADY_IMPORTED'
+  | 'REPLY_TARGET_NOT_FOUND'
   | 'IMPORT_UNKNOWN_SENDER'
   /** The traveler already has a seat on this flight. */
   | 'FLIGHT_ALREADY_BOOKED'

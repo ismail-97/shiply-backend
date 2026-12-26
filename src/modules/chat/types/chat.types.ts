@@ -10,6 +10,16 @@ export interface ChatFileView {
   previewUrl: string | null;
 }
 
+/** The message a reply answers, in brief. */
+export interface ReplyView {
+  id: string;
+  author: string;
+  /** The start of its text. */
+  body: string;
+  /** How many files it carries, for a message with no text. */
+  files: number;
+}
+
 export type MessageView = ChatRef & {
   id: string;
   body: string;
@@ -19,6 +29,7 @@ export type MessageView = ChatRef & {
   /** The imported sender was matched to the author's account. */
   mapped: boolean;
   author: { id: string; name: string };
+  replyTo: ReplyView | null;
   createdAt: Date;
 };
 

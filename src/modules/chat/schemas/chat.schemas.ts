@@ -51,6 +51,7 @@ export const createMessageSchema = z
   .object({
     body: z.string().trim().max(4000).default(''),
     fileIds: z.array(z.uuid()).max(MAX_FILES_PER_MESSAGE).default([]),
+    replyToId: z.uuid().optional(),
   })
   .refine((m) => m.body || m.fileIds.length, { path: ['body'] });
 export type CreateMessageDto = z.infer<typeof createMessageSchema>;

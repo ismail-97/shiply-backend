@@ -24,10 +24,13 @@ import type {
   ImportMessagesDto,
   ListMessagesQuery,
 } from '../schemas/chat.schemas.js';
-import type { ChatFileView, MessagePage, MessageView } from '../types/chat.types.js';
+import type { ChatFileView, MessagePage, MessageView, ReplyView } from '../types/chat.types.js';
 import { ChatFilesService } from './chat-files.service.js';
 
 /** Where each kind of chat lives. The column names go into SQL, so they come only from here. */
+/** How much of the answered message a reply carries. */
+const QUOTE_CHARS = 160;
+
 const COLUMNS = {
   shipment: { attribute: 'shipmentId', column: 'shipment_id', missing: 'SHIPMENT_NOT_FOUND' },
   ticket: { attribute: 'ticketId', column: 'ticket_id', missing: 'TICKET_NOT_FOUND' },
@@ -71,8 +74,17 @@ export class ChatService {
         page.items.map((m) => m.id),
         tx,
       );
+      const quotes = await this.quotes(actor, page.items, tx);
       return {
-        items: page.items.map((m) => this.view(chat, m, names.get(m.authorId)!, files.get(m.id))),
+        items: page.items.map((m) =>
+          this.view(
+            chat,
+            m,
+            names.get(m.authorId)!,
+            files.get(m.id),
+            quotes.get(m.replyToId ?? ''),
+          ),
+        ),
         meta: page.meta,
         reads: reads.map((r) => ({
           userId: r.userId,
@@ -85,23 +97,26 @@ export class ChatService {
 
   /** Writing in a chat also counts as having read it. */
   async post(actor: Principal, chat: ChatRef, dto: CreateMessageDto): Promise<MessageView> {
-    const { body, fileIds } = dto;
+    const { body, fileIds, replyToId } = dto;
     await this.files.assertUploaded(actor, chat, fileIds);
     const message = await this.run(actor, async (tx) => {
       await this.assertExists(actor, chat, tx);
+      if (replyToId) await this.assertInChat(actor, chat, replyToId, tx);
       const row = await this.messages.create(
         {
           tenantId: actor.tenantId,
           [COLUMNS[chat.targetType].attribute]: chat.targetId,
           authorId: actor.userId,
           body,
+          replyToId: replyToId ?? null,
         },
         { transaction: tx },
       );
       await this.files.attach(fileIds, row.id, tx);
       await this.touch(actor, chat, tx);
       const files = await this.files.ofMessages([row.id], tx);
-      return this.view(chat, row, actor.fullName, files.get(row.id));
+      const quotes = await this.quotes(actor, [row], tx);
+      return this.view(chat, row, actor.fullName, files.get(row.id), quotes.get(replyToId ?? ''));
     });
     await this.bus.emit(actor.tenantId, 'message:new', message);
     return message;
@@ -228,6 +243,56 @@ export class ChatService {
     if (!found) throw new ApiError(HttpStatus.NOT_FOUND, COLUMNS[chat.targetType].missing);
   }
 
+  /** A reply may only answer a message of the same chat. */
+  private async assertInChat(
+    actor: Principal,
+    chat: ChatRef,
+    messageId: string,
+    tx: Transaction,
+  ): Promise<void> {
+    const found = await this.messages.count({
+      where: {
+        id: messageId,
+        tenantId: actor.tenantId,
+        [COLUMNS[chat.targetType].attribute]: chat.targetId,
+      },
+      transaction: tx,
+    });
+    if (!found) throw new ApiError(HttpStatus.NOT_FOUND, 'REPLY_TARGET_NOT_FOUND');
+  }
+
+  /** The messages these ones answer, by id. They may be older than the page being shown. */
+  private async quotes(
+    actor: Principal,
+    rows: ChatMessage[],
+    tx: Transaction,
+  ): Promise<Map<string, ReplyView>> {
+    const ids = [...new Set(rows.flatMap((m) => m.replyToId ?? []))];
+    if (!ids.length) return new Map();
+    const answered = await this.messages.findAll({
+      where: { id: ids, tenantId: actor.tenantId },
+      transaction: tx,
+    });
+    const names = await this.names(
+      answered.map((m) => m.authorId),
+      tx,
+    );
+    const files = await this.files.ofMessages(ids, tx);
+    return new Map(
+      answered.map((m) => [
+        m.id,
+        {
+          id: m.id,
+          author: m.authorMapped
+            ? names.get(m.authorId)!
+            : (m.authorName ?? names.get(m.authorId)!),
+          body: m.body.slice(0, QUOTE_CHARS),
+          files: files.get(m.id)?.length ?? 0,
+        },
+      ]),
+    );
+  }
+
   private async names(ids: string[], tx: Transaction): Promise<Map<string, string>> {
     const users = await this.users.findAll({
       where: { id: [...new Set(ids)] },
@@ -258,6 +323,7 @@ export class ChatService {
     row: ChatMessage,
     name: string,
     files: ChatFileView[] = [],
+    replyTo?: ReplyView,
   ): MessageView {
     return {
       ...chat,
@@ -268,6 +334,7 @@ export class ChatService {
       mapped: row.authorMapped,
       // A matched sender shows under their account's name.
       author: { id: row.authorId, name: row.authorMapped ? name : (row.authorName ?? name) },
+      replyTo: replyTo ?? null,
       createdAt: row.createdAt,
     };
   }
