@@ -11,7 +11,6 @@ import {
   TicketLegBaggage,
   Traveler,
 } from '../../database/models/index.js';
-import { FlightLimitService } from '../../common/travel/flight-limit.service.js';
 import { LegLoadService } from '../../common/travel/leg-load.service.js';
 import { TicketsController } from './controllers/tickets.controller.js';
 import { TicketLegsService } from './services/ticket-legs.service.js';
@@ -32,6 +31,6 @@ import { TicketsService } from './services/tickets.service.js';
     ]),
   ],
   controllers: [TicketsController],
-  providers: [TicketsService, TicketLegsService, LegLoadService, FlightLimitService],
+  providers: [TicketsService, TicketLegsService, LegLoadService],
 })
 export class TicketsModule {}

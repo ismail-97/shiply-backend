@@ -94,7 +94,7 @@ describe('dashboard (e2e)', () => {
       ],
     });
     const category = await post(token, '/categories', { name: 'Clothes' });
-    // One shipment per customer per flight, so every shipment gets its own customer.
+    // One shipment per customer per leg, so every shipment gets its own customer.
     const shipment = async () => {
       const customer = await post(token, '/customers', {
         name: `Mona ${uniq()}`,

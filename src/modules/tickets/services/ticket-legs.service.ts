@@ -11,7 +11,6 @@ import {
   Shipment,
 } from '../../../database/models/index.js';
 import { LegLoadService } from '../../../common/travel/leg-load.service.js';
-import { FlightLimitService } from '../../../common/travel/flight-limit.service.js';
 import type { LegInput } from '../schemas/tickets.schemas.js';
 
 /** Rules and writes for a ticket's legs and their baggage. Always called inside the ticket's tx. */
@@ -24,7 +23,6 @@ export class TicketLegsService {
     @InjectModel(BaggageType) private readonly baggageTypes: typeof BaggageType,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
     private readonly legLoad: LegLoadService,
-    private readonly flightLimit: FlightLimitService,
   ) {}
 
   /** Whether any live shipment rides one of these legs. */
@@ -96,9 +94,6 @@ export class TicketLegsService {
     if (removed.length)
       await this.legs.destroy({ where: { id: removed, tenantId }, transaction: tx });
 
-    const movedTo = matched
-      .filter((m) => m.existing && m.existing.flightId !== m.input.flightId)
-      .map((m) => m.input.flightId);
     for (const { input: leg, existing } of matched) {
       const row = existing
         ? await existing.update({ flightId: leg.flightId }, { transaction: tx })
@@ -113,7 +108,6 @@ export class TicketLegsService {
           { transaction: tx },
         );
     }
-    await this.flightLimit.assertNoDoubles(movedTo, tx);
   }
 
   private async assertPickable(

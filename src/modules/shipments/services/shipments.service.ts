@@ -13,7 +13,7 @@ import {
 } from '../../../common/master-data/services/archivable-crud.service.js';
 import { QuoteService } from '../../../common/pricing/quote.service.js';
 import { sumKg } from '../../../common/travel/capacity.js';
-import { FlightLimitService } from '../../../common/travel/flight-limit.service.js';
+import { LegLimitService } from '../../../common/travel/leg-limit.service.js';
 import {
   Category,
   Customer,
@@ -60,7 +60,7 @@ export class ShipmentsService extends ArchivableCrudService<
     audit: AuditService,
     private readonly sequelize: Sequelize,
     private readonly legs: ShipmentLegsService,
-    private readonly flightLimit: FlightLimitService,
+    private readonly legLimit: LegLimitService,
     private readonly quotes: QuoteService,
     private readonly bus: RealtimeBus,
     @InjectModel(Shipment) model: typeof Shipment,
@@ -199,7 +199,7 @@ export class ShipmentsService extends ArchivableCrudService<
     const legId = dto.ticketLegId ?? row!.ticketLegId;
     // Unchanged placements are left alone; an archived one is checked when it comes back.
     if (!row?.archivedAt && (newCustomer || legId !== row?.ticketLegId))
-      await this.flightLimit.assertCustomerFree(legId, customerId, row?.id ?? null, tx);
+      await this.legLimit.assertCustomerFree(legId, customerId, row?.id ?? null, tx);
 
     if (row && (dto.items || newCustomer)) await this.assertUnlocked(actor, row.id, tx);
 
@@ -246,7 +246,7 @@ export class ShipmentsService extends ArchivableCrudService<
     tx: Transaction,
   ): Promise<void> {
     if (!archived)
-      await this.flightLimit.assertCustomerFree(row.ticketLegId, row.customerId, row.id, tx);
+      await this.legLimit.assertCustomerFree(row.ticketLegId, row.customerId, row.id, tx);
   }
 
   /** Locks the row first, so a payment cannot freeze the price halfway through an edit. */

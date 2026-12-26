@@ -65,8 +65,8 @@ export type ErrorCode =
   | 'FLIGHT_HAS_SHIPMENTS'
   | 'TICKET_HAS_SHIPMENTS'
   | 'LEG_HAS_SHIPMENTS'
-  /** One live shipment per customer per flight. */
-  | 'CUSTOMER_ALREADY_ON_FLIGHT'
+  /** One live shipment per customer per ticket leg. */
+  | 'CUSTOMER_ALREADY_ON_LEG'
   | 'PRICE_LIST_NOT_FOUND'
   /** An item line has no price in any applicable list and none was entered by hand. */
   | 'PRICE_MISSING'

@@ -237,12 +237,12 @@ describe('shipments and customer portal (e2e)', () => {
     });
   });
 
-  describe('one shipment per customer per flight', () => {
+  describe('one shipment per customer per ticket leg', () => {
     it('refuses a second one, however it would come about', async () => {
       const c = await company();
       const first = await post(c.token, '/shipments', shipmentBody(c));
       const again = await post(c.token, '/shipments', shipmentBody(c), 409);
-      expect(again.code).toBe('CUSTOMER_ALREADY_ON_FLIGHT');
+      expect(again.code).toBe('CUSTOMER_ALREADY_ON_LEG');
       // Editing the one that is there stays possible.
       await patch(c.token, `/shipments/${first.id}`, shipmentBody(c, { notes: 'still mine' }));
 
@@ -258,36 +258,19 @@ describe('shipments and customer portal (e2e)', () => {
       await post(c.token, `/shipments/${first.id}/archive`, {}, 200);
       await post(c.token, '/shipments', shipmentBody(c));
       const back = await post(c.token, `/shipments/${first.id}/unarchive`, {}, 409);
-      expect(back.code).toBe('CUSTOMER_ALREADY_ON_FLIGHT');
+      expect(back.code).toBe('CUSTOMER_ALREADY_ON_LEG');
     });
 
-    it('refuses a ticket change that would bring two of them onto one flight', async () => {
+    it('lets one customer ship with two travelers of the same flight', async () => {
       const c = await company();
       await post(c.token, '/shipments', shipmentBody(c));
-      const flight = await post(c.token, '/flights', {
-        airlineId: c.flight.airline.id,
-        flightNumber: 'TK691',
-        originCountry: 'TR',
-        originCity: 'Istanbul',
-        destinationCountry: 'EG',
-        destinationCity: 'Cairo',
-        departsAt: '2030-03-11T14:30',
-        arrivesAt: '2030-03-11T15:45',
-      });
       const traveler = await post(c.token, '/travelers', { name: `Omar ${uniq()}` });
       const ticket = await post(c.token, '/tickets', {
         travelerId: traveler.id,
-        legs: [{ flightId: flight.id }],
+        legs: [{ flightId: c.flight.id }],
       });
       await post(c.token, '/shipments', shipmentBody(c, { ticketLegId: ticket.legs[0].id }));
-
-      const res = await patch(
-        c.token,
-        `/tickets/${ticket.id}`,
-        { legs: [{ id: ticket.legs[0].id, flightId: c.flight.id }] },
-        409,
-      );
-      expect(res.code).toBe('CUSTOMER_ALREADY_ON_FLIGHT');
+      await post(c.token, '/shipments', shipmentBody(c), 409);
     });
   });
 

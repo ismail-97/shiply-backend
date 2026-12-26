@@ -54,7 +54,7 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 
 ## Shipments and customer portal (phase 4)
 - **Shipment**: one customer, one ticket leg (required from creation), a per-company `number`, item lines (category, description, quantity, weight of the line in kg), staff notes. It can be moved to another leg or customer.
-- **One per flight**: a customer has at most one non-archived shipment per flight, across all travelers on it (`CUSTOMER_ALREADY_ON_FLIGHT`). This also covers restoring a shipment and moving a ticket leg to another flight.
+- **One per ticket leg**: a customer has at most one non-archived shipment per ticket leg (`CUSTOMER_ALREADY_ON_LEG`); several customers share a leg, and a customer may ride several travelers or legs of one flight. This also covers restoring a shipment.
 - **Delivery**: one of the customer's addresses and phones, **copied** onto the shipment. Later edits to the customer do not change it.
 - **Status** changes go through `PATCH /shipments/:id/status` and are recorded in `shipment_status_history` (append-only). `payment_status` stays `unpaid` until payments exist (phase 5).
 - **Load**: weight of the non-archived shipments on a leg. Shown against capacity; overbooking warns, never blocks.
