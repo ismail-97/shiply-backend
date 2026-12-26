@@ -1,4 +1,4 @@
-import { Body, Controller, Get, HttpCode, Param, Post, Query } from '@nestjs/common';
+import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query } from '@nestjs/common';
 import { fileUrlQuerySchema, type FileUrlQuery } from '../../storage/schemas/file-url.schemas.js';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
@@ -10,11 +10,13 @@ import {
   createMessageSchema,
   importMessagesSchema,
   listMessagesQuerySchema,
+  setReplySchema,
   unreadQuerySchema,
   type CreateChatFileDto,
   type CreateMessageDto,
   type ImportMessagesDto,
   type ListMessagesQuery,
+  type SetReplyDto,
   type UnreadQuery,
 } from '../schemas/chat.schemas.js';
 import { ChatFilesService } from '../services/chat-files.service.js';
@@ -124,6 +126,31 @@ export class ChatController {
       { targetType: 'shipment', targetId: id },
       dto.messages,
     );
+  }
+
+  // Like the import, this sets what the chat says happened, so it is for owners and admins.
+  @Can(AccessPolicy, 'viewMoney')
+  @Patch('tickets/:id/messages/:messageId/reply')
+  setTicketReply(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Param('messageId', { schema: idParamSchema }) messageId: string,
+    @Body({ schema: setReplySchema }) dto: SetReplyDto,
+  ) {
+    const chat = { targetType: 'ticket', targetId: id } as const;
+    return this.service.setReply(user, chat, messageId, dto);
+  }
+
+  @Can(AccessPolicy, 'viewMoney')
+  @Patch('shipments/:id/messages/:messageId/reply')
+  setShipmentReply(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Param('messageId', { schema: idParamSchema }) messageId: string,
+    @Body({ schema: setReplySchema }) dto: SetReplyDto,
+  ) {
+    const chat = { targetType: 'shipment', targetId: id } as const;
+    return this.service.setReply(user, chat, messageId, dto);
   }
 
   @Can(AccessPolicy, 'operate')

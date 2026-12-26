@@ -266,6 +266,7 @@ describe('attachments, chat and realtime (e2e)', () => {
         author: 'Owner',
         body: 'Weighed it: 12 kg',
         files: 0,
+        thumbnail: null,
       });
       expect(first.replyTo).toBeNull();
       const page = await get(c.token, path);
@@ -327,6 +328,66 @@ describe('attachments, chat and realtime (e2e)', () => {
       // Chat files are not the record's files, so the customer can never be given them.
       const files = `/attachments?targetType=shipment&targetId=${c.shipment.id}`;
       expect((await get(c.token, files)).items).toEqual([]);
+    });
+
+    it('imports files into the chat, and records who sent a file', async () => {
+      const c = await company();
+      const editor = await editorOf(c);
+      const path = `/shipments/${c.shipment.id}/messages`;
+      const sent = { sentBy: 'ali', sentAt: '2026-12-09T00:37:00.000Z' };
+
+      // Who sent a file is set by whoever imports, so an editor cannot.
+      const mine = file('shipment', c.shipment.id, sent);
+      expect((await post(editor, '/attachments', mine, 403)).code).toBe('IMPORT_NOT_ALLOWED');
+      const { id: attached } = await post(c.token, '/attachments', mine);
+      storage.put(1234);
+      await post(c.token, `/attachments/${attached}/complete`, {}, 200);
+      const [listed] = (
+        await get(c.token, `/attachments?targetType=shipment&targetId=${c.shipment.id}`)
+      ).items;
+      expect(listed).toMatchObject({ sentBy: 'ali', sentAt: sent.sentAt });
+      expect(
+        (await get(c.token, `/attachments?targetType=shipment&targetId=${c.shipment.id}`)).items,
+      ).toHaveLength(1);
+
+      // A picture sent in the chat: a message of its own, by its sender, at its time.
+      const { id: photo } = await post(c.token, `${path}/files`, {
+        fileName: 'IMG-1.jpg',
+        contentType: 'image/jpeg',
+        size: 1234,
+      });
+      const at = '2026-12-09T00:37:00.000Z';
+      const messages = [
+        { author: 'ali', body: 'weighed', sentAt: at },
+        { author: 'ali', body: '', fileIds: [photo], sentAt: at, replyTo: 0 },
+      ];
+      await post(c.token, `${path}/import`, { messages: [{ author: 'ali', sentAt: at }] }, 400);
+      await post(
+        c.token,
+        `${path}/import`,
+        { messages: [messages[0], { ...messages[1], fileIds: [photo, photo] }] },
+        400,
+      );
+      storage.put(1);
+      expect((await post(c.token, `${path}/import`, { messages }, 409)).code).toBe(
+        'UPLOAD_INCOMPLETE',
+      );
+      storage.put(1234);
+      await post(c.token, `${path}/import`, { messages });
+
+      const page = await get(c.token, `${path}?sort=created&order=asc`);
+      expect(page.items[1]).toMatchObject({
+        body: '',
+        imported: true,
+        author: { name: 'ali' },
+        files: [{ id: photo, fileName: 'IMG-1.jpg' }],
+        replyTo: { body: 'weighed' },
+      });
+
+      // Answering the picture quotes it with a thumbnail, not just its words.
+      const answer = await post(c.token, path, { body: 'Nice', replyToId: page.items[1].id });
+      expect(answer.replyTo).toMatchObject({ body: '', files: 1 });
+      expect(answer.replyTo.thumbnail).toContain('/get/');
     });
 
     it('gives each ticket its own chat', async () => {

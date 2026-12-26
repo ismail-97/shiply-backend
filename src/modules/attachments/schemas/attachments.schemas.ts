@@ -24,6 +24,9 @@ export const createAttachmentSchema = z.object({
     .refine((v) => !/\p{Cc}/u.test(v)),
   contentType: z.enum(FILE_TYPES),
   size: z.number().int().min(1).max(MAX_FILE_BYTES),
+  /** Who sent the file in the chat it comes from, and when. Only an import says so. */
+  sentBy: z.string().trim().min(1).max(120).optional(),
+  sentAt: z.iso.datetime({ offset: true }).optional(),
 });
 export type CreateAttachmentDto = z.infer<typeof createAttachmentSchema>;
 

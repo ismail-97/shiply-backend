@@ -43,7 +43,14 @@ export type ErrorCode =
   | 'IMPORT_TOO_LONG'
   | 'CHAT_ALREADY_IMPORTED'
   | 'REPLY_TARGET_NOT_FOUND'
+  /** An import's reply points at itself, a later message or one outside the list. */
+  | 'IMPORT_INVALID_REPLY'
+  /** Only messages brought in from another app can be linked to their answer afterwards. */
+  | 'MESSAGE_NOT_IMPORTED'
+  | 'MESSAGE_NOT_FOUND'
   | 'IMPORT_UNKNOWN_SENDER'
+  /** Setting who sent a file, or when, is for the owners and admins who import. */
+  | 'IMPORT_NOT_ALLOWED'
   /** The traveler already has a seat on this flight. */
   | 'FLIGHT_ALREADY_BOOKED'
   | 'LEG_NOT_FOUND'

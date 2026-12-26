@@ -18,6 +18,8 @@ export interface ReplyView {
   body: string;
   /** How many files it carries, for a message with no text. */
   files: number;
+  /** A link to show its first picture in place, when it carries one. */
+  thumbnail: string | null;
 }
 
 export type MessageView = ChatRef & {

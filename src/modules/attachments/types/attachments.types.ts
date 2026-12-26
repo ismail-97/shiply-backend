@@ -15,5 +15,8 @@ export interface AttachmentView extends PortalFileView {
   targetId: string;
   shared: boolean;
   createdBy: string;
+  /** The sender in the chat it was imported from, with the time it was sent. */
+  sentBy: string | null;
+  sentAt: Date | null;
   archivedAt: Date | null;
 }

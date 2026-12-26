@@ -1,5 +1,5 @@
 import { findAmounts } from './amounts.js';
-import { parseChat } from './chat.js';
+import { parseAttachments, parseChat } from './chat.js';
 import { parseItinerary } from './itinerary.js';
 import { findShipmentInfo } from './shipment.js';
 import { parseVcard } from './vcard.js';
@@ -29,6 +29,27 @@ describe('WhatsApp export parsing', () => {
     expect(messages[0]).toEqual({ author: 'ali', sentAt: '2026-12-09T00:37', body: 'her mother' });
     expect(messages[1].body).toBe('هتديها 2000 جنيه كاش');
     expect(messages[3].body).toContain('\n11000 جنيه تيكيت\n');
+  });
+
+  it('drops the notices of deleted messages', () => {
+    const text = [
+      '12/9/26, 00:37 - ali: You deleted this message',
+      '12/9/26, 00:38 - Sami: This message was deleted',
+      '12/9/26, 00:39 - Sami: لقد حذفت هذه الرسالة',
+      '12/9/26, 00:40 - ali: Bu mesajı sildiniz',
+      '12/9/26, 00:41 - ali: kept',
+    ].join('\n');
+    expect(parseChat(text).map((m) => m.body)).toEqual(['kept']);
+  });
+
+  it('says who sent each attached file, and when', () => {
+    expect(parseAttachments(CHAT)).toEqual([
+      { name: 'DOC-1.pdf', author: 'ali', sentAt: '2026-12-09T00:37' },
+    ]);
+    expect(
+      parseAttachments('[13/12/2026, 9:05:10\u202fPM] Sami: <attached: 00001-PHOTO.jpg>'),
+    ).toEqual([{ name: '00001-PHOTO.jpg', author: 'Sami', sentAt: '2026-12-13T21:05' }]);
+    expect(parseAttachments('12/9/26, 00:37 - ali: <Media omitted>')).toEqual([]);
   });
 
   it('reads day-first dates and the iOS layout', () => {

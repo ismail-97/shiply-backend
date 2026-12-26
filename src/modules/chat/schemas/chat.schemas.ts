@@ -63,14 +63,33 @@ export const importMessagesSchema = z.object({
         author: z.string().trim().min(1).max(120),
         /** The team member the sender is, when the person importing said so. */
         userId: z.uuid().optional(),
-        body: z.string().trim().min(1).max(4000),
+        /** Empty for a message that is only a file. */
+        body: z.string().trim().max(4000).default(''),
+        /** Files already uploaded to this chat, as in a message sent from the app. */
+        fileIds: z.array(z.uuid()).max(MAX_FILES_PER_MESSAGE).default([]),
         sentAt: z.iso.datetime({ offset: true }),
+        /** Position in this list of the message this one answers: always an earlier one. */
+        replyTo: z.number().int().min(0).optional(),
       }),
     )
     .min(1)
-    .max(2000),
+    .max(2000)
+    .refine((all) => all.every((m, index) => m.replyTo === undefined || m.replyTo < index), {
+      message: 'IMPORT_INVALID_REPLY',
+    })
+    .refine((all) => all.every((m) => m.body || m.fileIds.length), {
+      message: 'A message needs text or a file',
+    })
+    .refine((all) => {
+      const ids = all.flatMap((m) => m.fileIds);
+      return new Set(ids).size === ids.length;
+    }),
 });
 export type ImportMessagesDto = z.infer<typeof importMessagesSchema>;
+
+/** Links an imported message to the earlier one it answers, or clears the link. */
+export const setReplySchema = z.object({ replyToId: z.uuid().nullable() });
+export type SetReplyDto = z.infer<typeof setReplySchema>;
 
 export const unreadQuerySchema = z.object({
   targetType: z.enum(CHAT_TARGETS),

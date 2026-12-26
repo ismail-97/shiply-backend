@@ -78,8 +78,11 @@ export class AttachmentsService {
     actor: Principal,
     dto: CreateAttachmentDto,
   ): Promise<{ id: string; uploadUrl: string }> {
-    const { targetType, targetId, fileName, contentType, size } = dto;
+    const { targetType, targetId, fileName, contentType, size, sentBy, sentAt } = dto;
     this.assertAllowed(actor, targetType);
+    // Names and times come from the caller, as in a chat import: not for everyone.
+    if ((sentBy || sentAt) && !roleAllows(actor.role, 'viewMoney'))
+      throw new ApiError(HttpStatus.FORBIDDEN, 'IMPORT_NOT_ALLOWED');
     const row = await this.run(actor, async (tx) => {
       const { tenantId } = actor;
       const owner = await this.ownerModel(targetType).findOne({
@@ -108,6 +111,8 @@ export class AttachmentsService {
           size,
           storageKey: `${tenantId}/${targetType}/${targetId}/${randomUUID()}`,
           createdBy: actor.userId,
+          sentBy: sentBy ?? null,
+          sentAt: sentAt ? new Date(sentAt) : null,
         },
         { transaction: tx },
       );
@@ -273,6 +278,8 @@ export class AttachmentsService {
         targetId: (r.shipmentId ?? r.ticketId ?? r.travelerId ?? r.paymentId)!,
         shared: r.shared,
         createdBy: nameOf.get(r.createdBy)!,
+        sentBy: r.sentBy,
+        sentAt: r.sentAt,
         archivedAt: r.archivedAt,
       })),
     );

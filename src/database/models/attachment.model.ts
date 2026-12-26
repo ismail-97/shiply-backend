@@ -43,6 +43,13 @@ export class Attachment extends Model {
   @Column(DataType.BOOLEAN)
   shared: boolean;
 
+  /** The sender in the chat a file was imported from. */
+  @Column({ field: 'sent_by', type: DataType.TEXT })
+  sentBy: string | null;
+
+  @Column({ field: 'sent_at', type: DataType.DATE })
+  sentAt: Date | null;
+
   @Column({ field: 'uploaded_at', type: DataType.DATE })
   uploadedAt: Date | null;
 

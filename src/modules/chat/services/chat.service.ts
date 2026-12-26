@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
 import { Op, QueryTypes, type Transaction } from 'sequelize';
@@ -23,6 +24,7 @@ import type {
   CreateMessageDto,
   ImportMessagesDto,
   ListMessagesQuery,
+  SetReplyDto,
 } from '../schemas/chat.schemas.js';
 import type { ChatFileView, MessagePage, MessageView, ReplyView } from '../types/chat.types.js';
 import { ChatFilesService } from './chat-files.service.js';
@@ -142,6 +144,11 @@ export class ChatService {
     messages: ImportMessagesDto['messages'],
   ): Promise<{ imported: number }> {
     const { attribute } = COLUMNS[chat.targetType];
+    await this.files.assertUploaded(
+      actor,
+      chat,
+      messages.flatMap((m) => m.fileIds),
+    );
     await this.run(actor, async (tx) => {
       await this.assertExists(actor, chat, tx);
       const earlier = await this.messages.count({
@@ -154,8 +161,12 @@ export class ChatService {
       });
       if (earlier) throw new ApiError(HttpStatus.CONFLICT, 'CHAT_ALREADY_IMPORTED');
       const senders = await this.assertStaff(actor, messages, tx);
+      // Ids come first so a reply can name its message; one INSERT checks the links at its end.
+      const ids = messages.map(() => randomUUID());
       await this.messages.bulkCreate(
         messages.map((m, index) => ({
+          id: ids[index],
+          replyToId: m.replyTo === undefined ? null : ids[m.replyTo],
           tenantId: actor.tenantId,
           [attribute]: chat.targetId,
           authorId: m.userId ?? actor.userId,
@@ -167,6 +178,9 @@ export class ChatService {
         })),
         { transaction: tx },
       );
+      for (const [index, m] of messages.entries()) {
+        await this.files.attach(m.fileIds, ids[index], tx);
+      }
       await this.audit.record(
         {
           action: 'chat.imported',
@@ -174,13 +188,70 @@ export class ChatService {
           actorUserId: actor.userId,
           targetType: chat.targetType,
           targetId: chat.targetId,
-          metadata: { messages: messages.length, senders },
+          metadata: {
+            messages: messages.length,
+            senders,
+            replies: messages.filter((m) => m.replyTo !== undefined).length,
+            files: messages.reduce((sum, m) => sum + m.fileIds.length, 0),
+          },
         },
         tx,
       );
       await this.touch(actor, chat, tx);
     });
     return { imported: messages.length };
+  }
+
+  /** Fixes a chat that was imported without its replies: links a message to the one it answers. */
+  async setReply(
+    actor: Principal,
+    chat: ChatRef,
+    messageId: string,
+    dto: SetReplyDto,
+  ): Promise<MessageView> {
+    const { attribute } = COLUMNS[chat.targetType];
+    return this.run(actor, async (tx) => {
+      await this.assertExists(actor, chat, tx);
+      const row = await this.messages.findOne({
+        where: { id: messageId, tenantId: actor.tenantId, [attribute]: chat.targetId },
+        transaction: tx,
+      });
+      if (!row) throw new ApiError(HttpStatus.NOT_FOUND, 'MESSAGE_NOT_FOUND');
+      if (!row.authorName) throw new ApiError(HttpStatus.CONFLICT, 'MESSAGE_NOT_IMPORTED');
+      if (dto.replyToId) {
+        const target = await this.messages.findOne({
+          where: { id: dto.replyToId, tenantId: actor.tenantId, [attribute]: chat.targetId },
+          transaction: tx,
+        });
+        if (!target) throw new ApiError(HttpStatus.NOT_FOUND, 'REPLY_TARGET_NOT_FOUND');
+        // Earlier only, as in the import: it keeps the links from ever forming a loop.
+        if (target.createdAt >= row.createdAt) {
+          throw new ApiError(HttpStatus.BAD_REQUEST, 'IMPORT_INVALID_REPLY');
+        }
+      }
+      await row.update({ replyToId: dto.replyToId }, { transaction: tx });
+      await this.audit.record(
+        {
+          action: 'chat.reply_linked',
+          tenantId: actor.tenantId,
+          actorUserId: actor.userId,
+          targetType: chat.targetType,
+          targetId: chat.targetId,
+          metadata: { messageId, replyToId: dto.replyToId },
+        },
+        tx,
+      );
+      const names = await this.names([row.authorId], tx);
+      const files = await this.files.ofMessages([row.id], tx);
+      const quotes = await this.quotes(actor, [row], tx);
+      return this.view(
+        chat,
+        row,
+        names.get(row.authorId)!,
+        files.get(row.id),
+        quotes.get(row.replyToId ?? ''),
+      );
+    });
   }
 
   async markRead(actor: Principal, chat: ChatRef): Promise<void> {
@@ -288,6 +359,8 @@ export class ChatService {
             : (m.authorName ?? names.get(m.authorId)!),
           body: m.body.slice(0, QUOTE_CHARS),
           files: files.get(m.id)?.length ?? 0,
+          thumbnail:
+            files.get(m.id)?.find((f) => f.contentType.startsWith('image/'))?.previewUrl ?? null,
         },
       ]),
     );

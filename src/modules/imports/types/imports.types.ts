@@ -5,6 +5,13 @@ export interface ImportedMessage {
   body: string;
 }
 
+/** A file line of the chat: who sent it and when. */
+export interface ImportedAttachment {
+  name: string;
+  author: string;
+  sentAt: string;
+}
+
 export interface Amount {
   /** In major units, as written in the chat. */
   amount: number;
@@ -70,6 +77,9 @@ export interface ImportFile {
   name: string;
   contentType: string;
   size: number;
+  /** The chat's sender of the file and the minute it was sent, when the chat names the file. */
+  author: string | null;
+  sentAt: string | null;
   /** Base64. The browser uploads the ones the person keeps through the usual attachment route. */
   data: string;
 }

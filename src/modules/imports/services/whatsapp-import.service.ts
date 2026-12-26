@@ -1,13 +1,18 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { ApiError } from '../../../common/api-error.js';
 import { findAmounts } from '../parsing/amounts.js';
-import { parseChat } from '../parsing/chat.js';
+import { parseAttachments, parseChat } from '../parsing/chat.js';
 import { parseItinerary } from '../parsing/itinerary.js';
 import { pdfText } from '../parsing/pdf-text.js';
 import { findShipmentInfo } from '../parsing/shipment.js';
 import { parseVcard } from '../parsing/vcard.js';
 import { readZip, type ZipEntry } from '../parsing/zip.js';
-import type { ImportDraft, ImportFile, Itinerary } from '../types/imports.types.js';
+import type {
+  ImportDraft,
+  ImportFile,
+  ImportedAttachment,
+  Itinerary,
+} from '../types/imports.types.js';
 
 /** Same kinds and size as an attachment. */
 const MAX_FILE = 10 * 1024 * 1024;
@@ -32,7 +37,9 @@ export class WhatsappImportService {
     });
     const chat = entries.find((e) => e.name.toLowerCase().endsWith('.txt'));
     if (!chat?.data) throw invalid('IMPORT_NO_CHAT');
-    const messages = parseChat(chat.data.toString('utf8'));
+    const text = chat.data.toString('utf8');
+    const messages = parseChat(text);
+    const sent = new Map(parseAttachments(text).map((a) => [a.name, a]));
     if (messages.length > MAX_MESSAGES) throw invalid('IMPORT_TOO_LONG');
 
     const files: ImportFile[] = [];
@@ -44,7 +51,7 @@ export class WhatsappImportService {
       if (extension === 'vcf' && entry.data) {
         contacts.push(...parseVcard(entry.data.toString('utf8')));
       } else if (TYPES[extension] && entry.data?.length) {
-        files.push(this.file(entry, TYPES[extension]));
+        files.push(this.file(entry, TYPES[extension], sent.get(entry.name.split('/').at(-1)!)));
         if (extension === 'pdf') itinerary ??= parseItinerary(await pdfText(entry.data));
       } else {
         skipped.push(entry.name);
@@ -64,7 +71,18 @@ export class WhatsappImportService {
     };
   }
 
-  private file({ name, size, data }: ZipEntry, contentType: string): ImportFile {
-    return { name: name.slice(-200), contentType, size, data: data!.toString('base64') };
+  private file(
+    { name, size, data }: ZipEntry,
+    contentType: string,
+    sent?: ImportedAttachment,
+  ): ImportFile {
+    return {
+      name: name.slice(-200),
+      contentType,
+      size,
+      author: sent?.author ?? null,
+      sentAt: sent?.sentAt ?? null,
+      data: data!.toString('base64'),
+    };
   }
 }

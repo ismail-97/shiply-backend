@@ -222,6 +222,77 @@ describe('WhatsApp import (e2e)', () => {
     });
   });
 
+  it('keeps the replies marked in the preview, earlier messages only', async () => {
+    const token = await company();
+    const id = await ticket(token);
+    const path = `/tickets/${id}/messages/import`;
+    const at = '2026-12-13T10:00:00.000Z';
+    const line = (body: string, replyTo?: number) => ({ author: 'ali', body, sentAt: at, replyTo });
+
+    // Itself, a later message or one that is not there: none can be answered.
+    await post(token, path, { messages: [line('a', 0)] }, 400);
+    await post(token, path, { messages: [line('a', 1), line('b')] }, 400);
+    await post(token, path, { messages: [line('a'), line('b', 5)] }, 400);
+
+    await post(token, path, { messages: [line('Weight?'), line('12 kg', 0), line('Thanks', 1)] });
+    const { body } = await http()
+      .get(`/tickets/${id}/messages?limit=10&sort=created&order=asc`)
+      .set(as(token))
+      .expect(200);
+    expect(body.items.map((m: { replyTo: { body: string } | null }) => m.replyTo?.body)).toEqual([
+      undefined,
+      'Weight?',
+      '12 kg',
+    ]);
+    expect(body.items[1].replyTo).toMatchObject({
+      id: body.items[0].id,
+      author: 'ali',
+      thumbnail: null,
+    });
+  });
+
+  it('lets an owner link messages of a chat imported earlier', async () => {
+    const token = await company();
+    const id = await ticket(token);
+    const at = '2026-12-13T10:00:00.000Z';
+    const messages = ['Weight?', '12 kg', 'Thanks'].map((body) => ({
+      author: 'ali',
+      body,
+      sentAt: at,
+    }));
+    await post(token, `/tickets/${id}/messages/import`, { messages });
+    await post(token, `/tickets/${id}/messages`, { body: 'Written here' });
+    const { body } = await http()
+      .get(`/tickets/${id}/messages?limit=10&sort=created&order=asc`)
+      .set(as(token))
+      .expect(200);
+    const [weight, kilos, thanks, written] = body.items as { id: string }[];
+    const link = (messageId: string, replyToId: string | null, status = 200, who = token) =>
+      http()
+        .patch(`/tickets/${id}/messages/${messageId}/reply`)
+        .set(as(who))
+        .send({ replyToId })
+        .expect(status);
+
+    const linked = await link(kilos.id, weight.id);
+    expect(linked.body.replyTo).toMatchObject({ id: weight.id, body: 'Weight?', author: 'ali' });
+    await link(thanks.id, kilos.id);
+    const page = await http().get(`/tickets/${id}/messages?sort=created&order=asc`).set(as(token));
+    expect(page.body.items[2].replyTo.id).toBe(kilos.id);
+
+    // Not for editors, not a later or own message, not a message written in the app.
+    await link(kilos.id, weight.id, 403, await editorOf(token));
+    expect((await link(weight.id, kilos.id, 400)).body.code).toBe('IMPORT_INVALID_REPLY');
+    expect((await link(weight.id, weight.id, 400)).body.code).toBe('IMPORT_INVALID_REPLY');
+    expect((await link(written.id, weight.id, 409)).body.code).toBe('MESSAGE_NOT_IMPORTED');
+    expect((await link(kilos.id, randomUUID(), 404)).body.code).toBe('REPLY_TARGET_NOT_FOUND');
+    expect((await link(randomUUID(), weight.id, 404)).body.code).toBe('MESSAGE_NOT_FOUND');
+    await link(kilos.id, weight.id, 404, await company());
+
+    const cleared = await link(kilos.id, null);
+    expect(cleared.body.replyTo).toBeNull();
+  });
+
   it('adds the chat to a shipment and prices it in the currency of the chat', async () => {
     const token = await company();
     const { body } = await http()
