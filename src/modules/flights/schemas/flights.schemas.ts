@@ -6,19 +6,19 @@ import {
 import { listQuerySchema } from '../../../common/pagination/index.js';
 import { localTime } from '../../../common/travel/local-time.js';
 
-const country = z
+export const country = z
   .string()
   .trim()
   .length(2)
   .transform((v) => v.toUpperCase());
-const city = z.string().trim().min(1).max(100);
-const airport = z
+export const city = z.string().trim().min(1).max(100);
+export const airport = z
   .string()
   .trim()
   .nullish()
   .transform((v) => v?.toUpperCase() || null)
   .refine((v) => v === null || /^[A-Z]{3}$/.test(v), 'Airport code is three letters');
-const flightNumber = z
+export const flightNumber = z
   .string()
   .transform((v) => v.replace(/[\s-]/g, '').toUpperCase())
   .pipe(z.string().regex(/^[A-Z0-9]{1,8}$/, 'Letters and digits, up to 8'));

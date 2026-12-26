@@ -35,6 +35,8 @@ export type ErrorCode =
   | 'FLIGHT_NOT_FOUND'
   /** Same airline, number and departure time as an active flight. */
   | 'FLIGHT_EXISTS'
+  | 'FLIGHT_TEMPLATE_NOT_FOUND'
+  | 'FLIGHT_TEMPLATE_EXISTS'
   | 'INVALID_FLIGHT_TIMES'
   | 'TICKET_NOT_FOUND'
   /** Not a readable zip, no chat inside, or more messages than one import takes. */

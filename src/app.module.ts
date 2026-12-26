@@ -31,6 +31,7 @@ import { BaggageTypesModule } from './modules/baggage-types/baggage-types.module
 import { CategoriesModule } from './modules/categories/categories.module.js';
 import { CountriesModule } from './modules/countries/countries.module.js';
 import { CustomersModule } from './modules/customers/customers.module.js';
+import { FlightTemplatesModule } from './modules/flight-templates/flight-templates.module.js';
 import { FlightsModule } from './modules/flights/flights.module.js';
 import { TicketsModule } from './modules/tickets/tickets.module.js';
 import { TravelersModule } from './modules/travelers/travelers.module.js';
@@ -95,6 +96,7 @@ function bodyEmail(req: Record<string, any>): string | null {
     CustomersModule,
     TravelersModule,
     FlightsModule,
+    FlightTemplatesModule,
     TicketsModule,
     ShipmentsModule,
     PricingModule,

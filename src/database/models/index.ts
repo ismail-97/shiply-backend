@@ -18,6 +18,7 @@ import { Ticket } from './ticket.model.js';
 import { TicketLeg } from './ticket-leg.model.js';
 import { TicketLegBaggage } from './ticket-leg-baggage.model.js';
 import { Airline } from './airline.model.js';
+import { FlightTemplate } from './flight-template.model.js';
 import { BaggageType } from './baggage-type.model.js';
 import { Category } from './category.model.js';
 import { Country } from './country.model.js';
@@ -56,6 +57,7 @@ export {
   ShipmentItem,
   ShipmentStatusHistory,
   Flight,
+  FlightTemplate,
   Ticket,
   TicketLeg,
   TicketLegBaggage,
@@ -95,6 +97,7 @@ export const MODELS = [
   ShipmentItem,
   ShipmentStatusHistory,
   Flight,
+  FlightTemplate,
   Ticket,
   TicketLeg,
   TicketLegBaggage,
