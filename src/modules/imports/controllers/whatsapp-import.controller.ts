@@ -24,7 +24,7 @@ export class WhatsappImportController {
   constructor(private readonly service: WhatsappImportService) {}
 
   // An import creates money records, so it needs the right to see them.
-  @Can(AccessPolicy, 'viewMoney')
+  @Can(AccessPolicy, 'importData')
   @Post('whatsapp')
   @HttpCode(200)
   @UseInterceptors(FileInterceptor('file', { limits: { fileSize: MAX_ZIP, files: 1, fields: 0 } }))

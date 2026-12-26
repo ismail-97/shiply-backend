@@ -6,6 +6,8 @@ export const ABILITY_ROLES = {
   viewMoney: ['owner', 'admin'],
   /** The price and payment status shown on a shipment (a customer only ever gets their own). */
   viewShipmentPrice: ['owner', 'admin', 'editor', 'customer'],
+  /** Bring in a chat or files from another app, and fix what it says happened. */
+  importData: ['owner'],
   manageTeam: ['owner', 'admin'],
   manageSettings: ['owner', 'admin'],
   /** Create and edit customers, travelers, categories, airlines and baggage types. */

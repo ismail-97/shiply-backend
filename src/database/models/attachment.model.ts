@@ -50,6 +50,10 @@ export class Attachment extends Model {
   @Column({ field: 'sent_at', type: DataType.DATE })
   sentAt: Date | null;
 
+  /** How many pieces the picture shows, when someone counted them. */
+  @Column(DataType.INTEGER)
+  pieces: number | null;
+
   @Column({ field: 'uploaded_at', type: DataType.DATE })
   uploadedAt: Date | null;
 

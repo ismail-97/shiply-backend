@@ -36,7 +36,15 @@ export const listAttachmentsQuerySchema = listQuerySchema(['created']).extend({
 });
 export type ListAttachmentsQuery = z.infer<typeof listAttachmentsQuerySchema>;
 
-export const updateAttachmentSchema = z.object({ shared: z.boolean() });
+export const MAX_PIECES = 9999;
+
+export const updateAttachmentSchema = z
+  .object({
+    shared: z.boolean().optional(),
+    /** null clears the count. */
+    pieces: z.number().int().min(1).max(MAX_PIECES).nullable().optional(),
+  })
+  .refine((v) => v.shared !== undefined || v.pieces !== undefined);
 export type UpdateAttachmentDto = z.infer<typeof updateAttachmentSchema>;
 
 export const portalFilesQuerySchema = listQuerySchema(['created']);

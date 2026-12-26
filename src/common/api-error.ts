@@ -49,7 +49,7 @@ export type ErrorCode =
   | 'MESSAGE_NOT_IMPORTED'
   | 'MESSAGE_NOT_FOUND'
   | 'IMPORT_UNKNOWN_SENDER'
-  /** Setting who sent a file, or when, is for the owners and admins who import. */
+  /** Setting who sent a file, or when, is for the owners who import. */
   | 'IMPORT_NOT_ALLOWED'
   /** The traveler already has a seat on this flight. */
   | 'FLIGHT_ALREADY_BOOKED'

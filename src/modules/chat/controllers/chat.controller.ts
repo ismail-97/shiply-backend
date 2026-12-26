@@ -104,7 +104,7 @@ export class ChatController {
   }
 
   // Names and times come from the caller, so this is not for everyone who can chat.
-  @Can(AccessPolicy, 'viewMoney')
+  @Can(AccessPolicy, 'importData')
   @Post('tickets/:id/messages/import')
   importTicket(
     @CurrentUser() user: Principal,
@@ -114,7 +114,7 @@ export class ChatController {
     return this.service.importMessages(user, { targetType: 'ticket', targetId: id }, dto.messages);
   }
 
-  @Can(AccessPolicy, 'viewMoney')
+  @Can(AccessPolicy, 'importData')
   @Post('shipments/:id/messages/import')
   importShipment(
     @CurrentUser() user: Principal,
@@ -128,8 +128,8 @@ export class ChatController {
     );
   }
 
-  // Like the import, this sets what the chat says happened, so it is for owners and admins.
-  @Can(AccessPolicy, 'viewMoney')
+  // Like the import, this sets what the chat says happened, so it is for owners.
+  @Can(AccessPolicy, 'importData')
   @Patch('tickets/:id/messages/:messageId/reply')
   setTicketReply(
     @CurrentUser() user: Principal,
@@ -141,7 +141,7 @@ export class ChatController {
     return this.service.setReply(user, chat, messageId, dto);
   }
 
-  @Can(AccessPolicy, 'viewMoney')
+  @Can(AccessPolicy, 'importData')
   @Patch('shipments/:id/messages/:messageId/reply')
   setShipmentReply(
     @CurrentUser() user: Principal,

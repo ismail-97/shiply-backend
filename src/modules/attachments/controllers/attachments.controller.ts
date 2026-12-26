@@ -69,7 +69,7 @@ export class AttachmentsController {
     @Body({ schema: updateAttachmentSchema }) dto: UpdateAttachmentDto,
     @Req() req: Request,
   ) {
-    return this.service.setShared(user, id, dto.shared, clientMeta(req));
+    return this.service.update(user, id, dto, clientMeta(req));
   }
 
   @Can(AccessPolicy, 'operate')

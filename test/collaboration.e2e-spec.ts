@@ -212,6 +212,25 @@ describe('attachments, chat and realtime (e2e)', () => {
       await post(other.token, '/attachments', file('shipment', c.shipment.id), 404);
     });
 
+    it('counts the pieces a picture shows, and clears the count', async () => {
+      const c = await company();
+      const editor = await editorOf(c);
+      const id = await upload(c.token, 'shipment', c.shipment.id);
+      const list = async () =>
+        (await get(c.token, `/attachments?targetType=shipment&targetId=${c.shipment.id}`)).items;
+      expect((await list())[0].pieces).toBeNull();
+
+      expect((await patch(editor, `/attachments/${id}`, { pieces: 12 })).pieces).toBe(12);
+      expect((await list())[0].pieces).toBe(12);
+      // Counting leaves the sharing alone.
+      expect((await list())[0].shared).toBe(false);
+
+      await patch(c.token, `/attachments/${id}`, { pieces: 0 }, 400);
+      await patch(c.token, `/attachments/${id}`, { pieces: 1.5 }, 400);
+      await patch(c.token, `/attachments/${id}`, {}, 400);
+      expect((await patch(c.token, `/attachments/${id}`, { pieces: null })).pieces).toBeNull();
+    });
+
     it('shows a customer only the files shared with them', async () => {
       const c = await company();
       const hidden = await upload(c.token, 'shipment', c.shipment.id);

@@ -14,6 +14,9 @@ export class AccessPolicy {
   viewShipmentPrice(user: Principal | null) {
     return can(user, 'viewShipmentPrice');
   }
+  importData(user: Principal | null) {
+    return can(user, 'importData');
+  }
   manageTeam(user: Principal | null) {
     return can(user, 'manageTeam');
   }

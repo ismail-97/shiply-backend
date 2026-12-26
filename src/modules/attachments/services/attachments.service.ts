@@ -22,6 +22,7 @@ import { TenantDb } from '../../../database/tenant-db.service.js';
 import { StorageService } from '../../storage/storage.service.js';
 import type {
   CreateAttachmentDto,
+  UpdateAttachmentDto,
   ListAttachmentsQuery,
   PortalFilesQuery,
 } from '../schemas/attachments.schemas.js';
@@ -81,7 +82,7 @@ export class AttachmentsService {
     const { targetType, targetId, fileName, contentType, size, sentBy, sentAt } = dto;
     this.assertAllowed(actor, targetType);
     // Names and times come from the caller, as in a chat import: not for everyone.
-    if ((sentBy || sentAt) && !roleAllows(actor.role, 'viewMoney'))
+    if ((sentBy || sentAt) && !roleAllows(actor.role, 'importData'))
       throw new ApiError(HttpStatus.FORBIDDEN, 'IMPORT_NOT_ALLOWED');
     const row = await this.run(actor, async (tx) => {
       const { tenantId } = actor;
@@ -142,20 +143,26 @@ export class AttachmentsService {
     return { url: await this.openOrSave(row, inline) };
   }
 
-  async setShared(
+  async update(
     actor: Principal,
     id: string,
-    shared: boolean,
+    dto: UpdateAttachmentDto,
     meta: ClientMeta,
   ): Promise<AttachmentView> {
+    const { shared, pieces } = dto;
     const { row, view } = await this.run(actor, async (tx) => {
       const found = await this.mustFind(actor, id, tx);
-      if (found.targetType !== 'shipment')
+      if (shared !== undefined && found.targetType !== 'shipment')
         throw new ApiError(HttpStatus.CONFLICT, 'FILE_NOT_SHAREABLE');
-      await found.update({ shared }, { transaction: tx });
+      await found.update(
+        { ...(shared !== undefined && { shared }), ...(pieces !== undefined && { pieces }) },
+        { transaction: tx },
+      );
       return { row: found, view: (await this.toViews([found], tx))[0] };
     });
-    await this.record(actor, shared ? 'attachment.shared' : 'attachment.unshared', row, meta);
+    if (shared !== undefined)
+      await this.record(actor, shared ? 'attachment.shared' : 'attachment.unshared', row, meta);
+    if (pieces !== undefined) await this.record(actor, 'attachment.pieces_set', row, meta);
     return view;
   }
 
@@ -277,6 +284,7 @@ export class AttachmentsService {
         targetType: r.targetType,
         targetId: (r.shipmentId ?? r.ticketId ?? r.travelerId ?? r.paymentId)!,
         shared: r.shared,
+        pieces: r.pieces,
         createdBy: nameOf.get(r.createdBy)!,
         sentBy: r.sentBy,
         sentAt: r.sentAt,
