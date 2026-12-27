@@ -10,6 +10,11 @@ export interface PortalFileView {
   previewUrl: string | null;
 }
 
+/** A picture of one of the shipments on a ticket leg; `targetId` is the shipment. */
+export interface LegPictureView extends AttachmentView {
+  customerName: string;
+}
+
 export interface AttachmentView extends PortalFileView {
   targetType: AttachmentTarget;
   targetId: string;

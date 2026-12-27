@@ -12,6 +12,7 @@ import { visibleShipments } from '../../../common/permissions/utils/visible-ship
 import { roleAllows } from '../../../common/permissions/utils/role-allows.js';
 import {
   Attachment,
+  Customer,
   Payment,
   Shipment,
   Ticket,
@@ -24,12 +25,13 @@ import { StorageService } from '../../storage/storage.service.js';
 import type {
   CreateAttachmentDto,
   FinishRotationDto,
+  LegPicturesQuery,
   StartRotationDto,
   UpdateAttachmentDto,
   ListAttachmentsQuery,
   PortalFilesQuery,
 } from '../schemas/attachments.schemas.js';
-import type { AttachmentView, PortalFileView } from '../types/attachments.types.js';
+import type { AttachmentView, LegPictureView, PortalFileView } from '../types/attachments.types.js';
 import { nameForType } from '../utils/name-for-type.js';
 
 const MAX_PER_TARGET = 50;
@@ -77,6 +79,43 @@ export class AttachmentsService {
         transaction: tx,
       });
       return { items: await this.toViews(page.items, tx), meta: page.meta };
+    });
+  }
+
+  /** The pictures of every shipment on a ticket leg that the caller may open, shipment by shipment. */
+  legPictures(actor: Principal, query: LegPicturesQuery): Promise<Paginated<LegPictureView>> {
+    const { tenantId } = actor;
+    return this.run(actor, async (tx) => {
+      // One live shipment per customer per leg, so these are few.
+      const shipments = await this.shipments.findAll({
+        where: {
+          [Op.and]: [
+            { ticketLegId: query.ticketLegId, tenantId, archivedAt: null },
+            visibleShipments(actor),
+          ],
+        },
+        attributes: ['id'],
+        include: [{ model: Customer, attributes: ['name'] }],
+        transaction: tx,
+      });
+      const nameOf = new Map(shipments.map((s) => [s.id, s.customer.name]));
+      const page = await paginate(this.attachments, query, {
+        where: {
+          tenantId,
+          shipmentId: [...nameOf.keys()],
+          contentType: { [Op.startsWith]: 'image/' },
+          uploadedAt: { [Op.ne]: null },
+          archivedAt: null,
+        },
+        fallbackOrder: [
+          ['shipmentId', 'ASC'],
+          ['createdAt', 'ASC'],
+        ],
+        transaction: tx,
+      });
+      const views = await this.toViews(page.items, tx);
+      const items = views.map((v) => ({ ...v, customerName: nameOf.get(v.targetId)! }));
+      return { items, meta: page.meta };
     });
   }
 

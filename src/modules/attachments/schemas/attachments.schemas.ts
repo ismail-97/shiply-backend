@@ -32,6 +32,11 @@ export type CreateAttachmentDto = z.infer<typeof createAttachmentSchema>;
 export const listAttachmentsQuerySchema = listQuerySchema(['created']).extend(target);
 export type ListAttachmentsQuery = z.infer<typeof listAttachmentsQuerySchema>;
 
+export const legPicturesQuerySchema = listQuerySchema(['created']).extend({
+  ticketLegId: z.uuid(),
+});
+export type LegPicturesQuery = z.infer<typeof legPicturesQuerySchema>;
+
 export const MAX_PIECES = 9999;
 
 export const updateAttachmentSchema = z

@@ -296,6 +296,43 @@ describe('attachments, chat and realtime (e2e)', () => {
       expect((await patch(c.token, `/attachments/${id}`, { pieces: null })).pieces).toBeNull();
     });
 
+    it('lists the pictures of a ticket leg, for the shipments the caller may open', async () => {
+      const c = await company();
+      const legId = c.ticket.legs[0].id as string;
+      const mine = await upload(c.token, 'shipment', c.shipment.id);
+      const second = await post(c.token, '/customers', { name: 'Sami' });
+      const { id: other } = await post(c.token, '/shipments', {
+        customerId: second.id,
+        ticketLegId: legId,
+      });
+      const theirs = await upload(c.token, 'shipment', other);
+      // Neither a document, nor a file of the ticket itself, nor an unfinished upload.
+      const pdf = file('shipment', other, { contentType: 'application/pdf' });
+      const { id: pdfId } = await post(c.token, '/attachments', pdf);
+      storage.put(1234);
+      await post(c.token, `/attachments/${pdfId}/complete`, {}, 200);
+      await upload(c.token, 'ticket', c.ticket.id);
+      await post(c.token, '/attachments', file('shipment', other));
+
+      const path = `/attachments/leg-pictures?ticketLegId=${legId}`;
+      const ids = async (token: string) =>
+        (await get(token, path)).items.map((i: { id: string }) => i.id).sort();
+      expect(await ids(c.token)).toEqual([mine, theirs].sort());
+      const { items, meta } = await get(c.token, `${path}&limit=1`);
+      expect(meta).toMatchObject({ total: 2, hasMore: true });
+      expect(items[0].previewUrl).toContain('/get/');
+      const named = (await get(c.token, path)).items.find((i: { id: string }) => i.id === theirs);
+      expect(named).toMatchObject({ customerName: 'Sami', targetId: other });
+
+      // An editor gets only the shipments they are on, and another company nothing.
+      expect(await ids(await editorOf(c))).toEqual([mine]);
+      expect(await ids((await company()).token)).toEqual([]);
+      await get(await customerOf(c), path, 403);
+      await get(c.token, '/attachments/leg-pictures', 400);
+      await post(c.token, `/shipments/${other}/archive`, {}, 200);
+      expect(await ids(c.token)).toEqual([mine]);
+    });
+
     it('shows a customer only the files shared with them', async () => {
       const c = await company();
       const hidden = await upload(c.token, 'shipment', c.shipment.id);

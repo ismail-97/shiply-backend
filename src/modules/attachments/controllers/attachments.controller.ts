@@ -21,11 +21,13 @@ import { AccessPolicy } from '../../../common/permissions/policies/access.policy
 import {
   createAttachmentSchema,
   finishRotationSchema,
+  legPicturesQuerySchema,
   listAttachmentsQuerySchema,
   startRotationSchema,
   updateAttachmentSchema,
   type CreateAttachmentDto,
   type FinishRotationDto,
+  type LegPicturesQuery,
   type ListAttachmentsQuery,
   type StartRotationDto,
   type UpdateAttachmentDto,
@@ -44,6 +46,15 @@ export class AttachmentsController {
     @Query({ schema: listAttachmentsQuerySchema }) query: ListAttachmentsQuery,
   ) {
     return this.service.list(user, query);
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Get('leg-pictures')
+  legPictures(
+    @CurrentUser() user: Principal,
+    @Query({ schema: legPicturesQuerySchema }) query: LegPicturesQuery,
+  ) {
+    return this.service.legPictures(user, query);
   }
 
   @Can(AccessPolicy, 'operate')
