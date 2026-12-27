@@ -10,13 +10,18 @@ import {
   CustomerPhone,
   Flight,
   Invoice,
+  Membership,
   Shipment,
+  ShipmentAssignee,
   ShipmentItem,
   ShipmentStatusHistory,
   Ticket,
   TicketLeg,
+  Traveler,
 } from '../../database/models/index.js';
 import { ShipmentsController } from './controllers/shipments.controller.js';
+import { ShipmentAssigneesService } from './services/shipment-assignees.service.js';
+import { ShipmentFilterLabelsService } from './services/shipment-filter-labels.service.js';
 import { ShipmentLegsService } from './services/shipment-legs.service.js';
 import { ShipmentsService } from './services/shipments.service.js';
 
@@ -25,6 +30,8 @@ import { ShipmentsService } from './services/shipments.service.js';
     PricingCoreModule,
     SequelizeModule.forFeature([
       Shipment,
+      ShipmentAssignee,
+      Membership,
       ShipmentItem,
       ShipmentStatusHistory,
       Customer,
@@ -35,9 +42,17 @@ import { ShipmentsService } from './services/shipments.service.js';
       Ticket,
       TicketLeg,
       Flight,
+      Traveler,
     ]),
   ],
   controllers: [ShipmentsController],
-  providers: [ShipmentsService, ShipmentLegsService, LegLoadService, LegLimitService],
+  providers: [
+    ShipmentsService,
+    ShipmentAssigneesService,
+    ShipmentFilterLabelsService,
+    ShipmentLegsService,
+    LegLoadService,
+    LegLimitService,
+  ],
 })
 export class ShipmentsModule {}

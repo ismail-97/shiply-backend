@@ -2,6 +2,7 @@ import { Injectable } from '@nestjs/common';
 import { QueryTypes, type Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import type { Principal } from '../../auth/auth.types.js';
+import { visibleShipmentsSql } from '../../../common/permissions/utils/visible-shipments.js';
 import { SHIPMENT_STATUSES } from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import { FlightsService } from '../../flights/services/flights.service.js';
@@ -30,9 +31,9 @@ export class DashboardService {
       const soon = await this.flights.fromDay(tx, today, 'from', MAX_UPCOMING);
       const recent = await this.flights.fromDay(tx, today, 'before', RECENT);
       const flightIds = [...soon, ...recent].map((f) => f.id);
-      const shipmentsOf = await this.shipmentsPerFlight(actor.tenantId, flightIds, tx);
-      const byStatus = await this.countByStatus(actor.tenantId, tx);
-      const payments = await this.countUnpaid(actor.tenantId, tx);
+      const shipmentsOf = await this.shipmentsPerFlight(actor, flightIds, tx);
+      const byStatus = await this.countByStatus(actor, tx);
+      const payments = await this.countUnpaid(actor, tx);
       const view = (f: FlightView): DashboardFlight => ({
         id: f.id,
         flightNumber: f.flightNumber,
@@ -50,7 +51,7 @@ export class DashboardService {
   }
 
   private async shipmentsPerFlight(
-    tenantId: string,
+    actor: Principal,
     flightIds: string[],
     tx: Transaction,
   ): Promise<Map<string, number>> {
@@ -59,18 +60,24 @@ export class DashboardService {
       `SELECT l.flight_id, count(*) AS n
          FROM shipments s JOIN ticket_legs l ON l.id = s.ticket_leg_id
         WHERE s.tenant_id = :tenantId AND s.archived_at IS NULL AND l.flight_id IN (:flightIds)
+              ${visibleShipmentsSql(actor, 's.id')}
         GROUP BY l.flight_id`,
-      { replacements: { tenantId, flightIds }, type: QueryTypes.SELECT, transaction: tx },
+      {
+        replacements: { tenantId: actor.tenantId, flightIds },
+        type: QueryTypes.SELECT,
+        transaction: tx,
+      },
     );
     return new Map(rows.map((r) => [r.flight_id, Number(r.n)]));
   }
 
-  private async countByStatus(tenantId: string, tx: Transaction) {
+  private async countByStatus(actor: Principal, tx: Transaction) {
     const rows = await this.sequelize.query<{ status: OpenStatus; n: string }>(
       `SELECT status, count(*) AS n FROM shipments
         WHERE tenant_id = :tenantId AND archived_at IS NULL AND status <> 'delivered'
+              ${visibleShipmentsSql(actor, 'id')}
         GROUP BY status`,
-      { replacements: { tenantId }, type: QueryTypes.SELECT, transaction: tx },
+      { replacements: { tenantId: actor.tenantId }, type: QueryTypes.SELECT, transaction: tx },
     );
     const counts = Object.fromEntries(OPEN_STATUSES.map((s) => [s, 0])) as Record<
       OpenStatus,
@@ -80,12 +87,13 @@ export class DashboardService {
     return counts;
   }
 
-  private async countUnpaid(tenantId: string, tx: Transaction) {
+  private async countUnpaid(actor: Principal, tx: Transaction) {
     const rows = await this.sequelize.query<{ payment_status: 'unpaid' | 'partial'; n: string }>(
       `SELECT payment_status, count(*) AS n FROM shipments
         WHERE tenant_id = :tenantId AND archived_at IS NULL AND payment_status <> 'paid'
+              ${visibleShipmentsSql(actor, 'id')}
         GROUP BY payment_status`,
-      { replacements: { tenantId }, type: QueryTypes.SELECT, transaction: tx },
+      { replacements: { tenantId: actor.tenantId }, type: QueryTypes.SELECT, transaction: tx },
     );
     const count = (s: string) => Number(rows.find((r) => r.payment_status === s)?.n ?? 0);
     return { unpaid: count('unpaid'), partial: count('partial') };

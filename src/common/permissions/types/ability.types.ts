@@ -16,6 +16,8 @@ export const ABILITY_ROLES = {
   readMasterData: ['owner', 'admin', 'editor'],
   /** Read and write shipments and flights. */
   operate: ['owner', 'admin', 'editor'],
+  /** Open every shipment. Without it, only the ones the person is assigned to. */
+  viewAllShipments: ['owner', 'admin'],
   /** The customer portal: own shipments and the flights that carry them. */
   usePortal: ['customer'],
 } as const satisfies Record<string, readonly MembershipRole[]>;

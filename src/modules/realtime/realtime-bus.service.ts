@@ -51,6 +51,21 @@ export class RealtimeBus implements OnModuleInit, OnApplicationShutdown {
     return this.publish({ kind: 'event', tenantId, chat, name, data });
   }
 
+  /** For events about a shipment that say more than its id. */
+  emitToAssignees(
+    tenantId: string,
+    name: string,
+    data: unknown,
+    assigneeIds: string[],
+  ): Promise<void> {
+    return this.publish({ kind: 'event', tenantId, assigneeIds, name, data });
+  }
+
+  /** After a shipment's assignees change. */
+  restrictChat(tenantId: string, chat: ChatRef, assigneeIds: string[]): Promise<void> {
+    return this.publish({ kind: 'restrict', tenantId, chat, assigneeIds });
+  }
+
   revoke(who: { sessionId?: string; userId?: string; tenantId?: string }): Promise<void> {
     return this.publish({ kind: 'revoke', ...who });
   }

@@ -6,14 +6,14 @@ A tenant books flight tickets for travelers between any two countries and ships 
 - Reference: `countries` (global, seeded), `categories`, `airlines`, `baggage_types` (editable; seeded per tenant with big, medium, cabin, backpack).
 - People: `customers` (optional own price list) with `customer_phones` and `customer_addresses`; `travelers` (not app users) with `traveler_phones`.
 - Travel: `flights`, `tickets` (one-way = 1 leg, round-trip = 2), `ticket_legs`, `ticket_leg_baggage`.
-- Shipments: `shipments` (one customer, exactly one ticket leg, never split), `shipment_items`, `shipment_status_history`.
+- Shipments: `shipments` (one customer, exactly one ticket leg, never split), `shipment_items`, `shipment_assignees`, `shipment_status_history`.
 - Money: `price_lists` / `price_list_versions` / `price_list_items`, `invoices`, `invoice_lines`, `payments`, `costs`, `exchange_rates`.
 - Collaboration: `attachments`, `chat_messages`, `chat_reads`.
 
 ## Roles
 Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilities live in `src/common/permissions/types/ability.types.ts`.
 - **Owner and admin**: the whole system (team, settings, master data, shipments, flights, pricing, payments, costs, profit). Only an owner creates admins; nobody modifies an owner; an admin cannot modify another admin.
-- **Editor** (staff): read and write **shipments and flights**; **read-only** customers, travelers and reference data (needed to fill in forms). Sees the price and payment status on a shipment, but never costs, profit, price lists or payment management. No team or settings.
+- **Editor** (staff): read and write **flights** and the **shipments they are assigned to**; **read-only** customers, travelers and reference data (needed to fill in forms). Sees the price and payment status on a shipment, but never costs, profit, price lists or payment management. No team or settings.
 - **Customer** (portal): linked to exactly one customer record. Sees only **their own shipments**, **upcoming flights**, and **previous flights that carry their shipments**. Sees the price and payment status of their own shipments, but no master data, costs, profit, price lists or other customers. Every customer query is filtered by the linked customer id in the service, not only in the UI.
 - **Granting**: team invitations grant admin or editor only. The customer role is granted by inviting from a customer record (phase 2), which sets the link. A customer login cannot have its role switched; it can be suspended or removed.
 
@@ -55,6 +55,8 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 ## Shipments and customer portal (phase 4)
 - **Shipment**: one customer, one ticket leg (required from creation), a per-company `number`, item lines (category, description, quantity, weight of the line in kg), staff notes. It can be moved to another leg or customer.
 - **One per ticket leg**: a customer has at most one non-archived shipment per ticket leg (`CUSTOMER_ALREADY_ON_LEG`); several customers share a leg, and a customer may ride several travelers or legs of one flight. This also covers restoring a shipment.
+- **Assignees**: any number of active team members per shipment (`shipment_assignees`). An editor reaches only the shipments they are on, with their price, files, chat, live messages and dashboard counts; any other answers `SHIPMENT_NOT_FOUND`. Owner and admin reach all of them, assigned or not. Whoever can open a shipment can change its assignees; an editor is always put on the ones they create. Removing a member takes them off. The rule lives in `visibleShipments` / `visibleShipmentsSql` (`src/common/permissions/utils`), not in RLS: numbering, leg load and the one-per-leg rule must count shipments the caller cannot see.
+- **Filters** (`GET /shipments`): flight, traveler, status, payment status, assignee (or nobody), and flight departure day (airport date, both ends included). Lists are comma-separated; values of one filter are alternatives, separate filters all apply. Flight, traveler and day must match the **same** leg, so a round trip is not found by its other flight. Filters only narrow what the caller may already see.
 - **Delivery**: one of the customer's addresses and phones, **copied** onto the shipment. Later edits to the customer do not change it.
 - **Status** changes go through `PATCH /shipments/:id/status` and are recorded in `shipment_status_history` (append-only). `payment_status` stays `unpaid` until payments exist (phase 5).
 - **Load**: weight of the non-archived shipments on a leg. Shown against capacity; overbooking warns, never blocks.
@@ -85,7 +87,7 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Who**: shipment and ticket files are for owner, admin and editor (a booking PDF may show the fare); traveler files (passports) and payment slips are owner and admin only.
 - **Customer**: sees only shipment files marked shared, hidden by default.
 - **Chat**: staff only, one per shipment and one per ticket, messages are never edited or deleted. Unread counts and "seen by" come from `chat_reads`.
-- **Live**: new messages, typing, read receipts and shipment changes. Events go through Redis pub/sub so several instances work. A socket lasts as long as its access token and drops when its session is revoked. Customers get none.
+- **Live**: new messages, typing, read receipts and shipment changes. A shipment's messages, typing and receipts reach only those who may open it; `shipment:changed` carries only an id and goes to the whole team. Events go through Redis pub/sub so several instances work. A socket lasts as long as its access token and drops when its session is revoked. Customers get none.
 - **Production**: set the `S3_*` variables, allow the frontend origin to `PUT` in the bucket's CORS rules, and set the frontend's `NEXT_PUBLIC_SOCKET_URL` to the backend's public URL.
 - **Not yet**: clean-up of uploads that were started and never finished.
 

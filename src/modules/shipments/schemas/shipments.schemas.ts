@@ -16,6 +16,12 @@ const itemSchema = z.object({
 
 const items = z.array(itemSchema).max(50);
 
+/** User ids of team members. Left out on an update, the shipment keeps the ones it has. */
+const assigneeIds = z
+  .array(z.uuid().toLowerCase())
+  .max(50)
+  .transform((ids) => [...new Set(ids)]);
+
 const fields = {
   customerId: z.uuid(),
   ticketLegId: z.uuid(),
@@ -23,20 +29,53 @@ const fields = {
   addressId: z.uuid().nullable().optional(),
   phoneId: z.uuid().nullable().optional(),
   notes: optionalText(2000),
+  assigneeIds: assigneeIds.optional(),
 };
 
-export const listShipmentsQuerySchema = listQuerySchema(['created', 'number'] as const).extend({
-  archived: archivedFilter,
-  status: z.enum(SHIPMENT_STATUSES).optional(),
-  paymentStatus: z.enum(PAYMENT_STATUSES).optional(),
-  customerId: z.uuid().optional(),
-  flightId: z.uuid().optional(),
-  ticketLegId: z.uuid().optional(),
-});
+/** Comma-separated in the query string, e.g. `status=drafted,prepared`. */
+const listOf = <T extends z.ZodType<unknown, string>>(item: T) =>
+  z
+    .string()
+    .max(2000)
+    .transform((v) => [...new Set(v.split(','))])
+    .pipe(z.array(item).max(50));
+
+/** Bounded, so the day after it is always one that Postgres can read. */
+const flightDate = z.iso.date().refine((v) => v >= '1900' && v < '2200', 'Out of range');
+
+const idFilters = {
+  flightId: listOf(z.uuid()).optional(),
+  travelerId: listOf(z.uuid()).optional(),
+  /** User ids. */
+  assigneeId: listOf(z.uuid()).optional(),
+};
+
+export const listShipmentsQuerySchema = listQuerySchema(['created', 'number'] as const)
+  .extend({
+    ...idFilters,
+    archived: archivedFilter,
+    status: listOf(z.enum(SHIPMENT_STATUSES)).optional(),
+    paymentStatus: listOf(z.enum(PAYMENT_STATUSES)).optional(),
+    customerId: z.uuid().optional(),
+    ticketLegId: z.uuid().optional(),
+    /** With `assigneeId`: assigned to one of them, or to nobody. */
+    unassigned: z.stringbool().optional(),
+    /** Departure days at the airport, both included. */
+    departsFrom: flightDate.optional(),
+    departsTo: flightDate.optional(),
+  })
+  .refine((v) => !v.departsFrom || !v.departsTo || v.departsFrom <= v.departsTo, {
+    path: ['departsTo'],
+    message: 'Must not be before departsFrom',
+  });
+
+export const filterLabelsQuerySchema = z.object(idFilters);
 
 export const legOptionsQuerySchema = listQuerySchema(['departs'] as const).extend({
   when: z.enum(['upcoming', 'all']).default('upcoming'),
 });
+
+export const assigneeOptionsQuerySchema = listQuerySchema(['name'] as const);
 
 export const createShipmentSchema = z.object({ ...fields, items: items.default([]) });
 
@@ -48,6 +87,8 @@ export const updateShipmentSchema = z
 export const changeStatusSchema = z.object({ status: z.enum(SHIPMENT_STATUSES) });
 
 export type ListShipmentsQuery = z.infer<typeof listShipmentsQuerySchema>;
+export type FilterLabelsQuery = z.infer<typeof filterLabelsQuerySchema>;
+export type AssigneeOptionsQuery = z.infer<typeof assigneeOptionsQuerySchema>;
 export type LegOptionsQuery = z.infer<typeof legOptionsQuerySchema>;
 export type CreateShipmentDto = z.infer<typeof createShipmentSchema>;
 export type UpdateShipmentDto = z.infer<typeof updateShipmentSchema>;

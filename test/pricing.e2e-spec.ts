@@ -259,6 +259,9 @@ describe('pricing and payments (e2e)', () => {
     const email = `editor-${uniq()}@test.invalid`;
     await post(c.token, '/team/invitations', { email, role: 'editor' });
     const editor = await register(mail.last('invite', email)?.url);
+    await get(editor, `/shipments/${c.shipment.id}/price`, 404);
+    const { user } = await get(editor, '/auth/me');
+    await patch(c.token, `/shipments/${c.shipment.id}`, { assigneeIds: [user.id] });
 
     expect((await get(editor, `/shipments/${c.shipment.id}/price`)).total).toBe(4000);
     await get(editor, '/price-lists', 403);

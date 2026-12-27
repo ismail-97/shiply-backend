@@ -11,6 +11,7 @@ import { InvoiceLine } from './invoice-line.model.js';
 import { Payment } from './payment.model.js';
 import { ExchangeRate } from './exchange-rate.model.js';
 import { Shipment } from './shipment.model.js';
+import { ShipmentAssignee } from './shipment-assignee.model.js';
 import { ShipmentItem } from './shipment-item.model.js';
 import { ShipmentStatusHistory } from './shipment-status-history.model.js';
 import { Flight } from './flight.model.js';
@@ -54,6 +55,7 @@ export {
   Payment,
   ExchangeRate,
   Shipment,
+  ShipmentAssignee,
   ShipmentItem,
   ShipmentStatusHistory,
   Flight,
@@ -94,6 +96,7 @@ export const MODELS = [
   Payment,
   ExchangeRate,
   Shipment,
+  ShipmentAssignee,
   ShipmentItem,
   ShipmentStatusHistory,
   Flight,

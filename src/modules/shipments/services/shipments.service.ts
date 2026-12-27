@@ -11,6 +11,8 @@ import {
   type ArchivableListQuery,
   type CrudConfig,
 } from '../../../common/master-data/services/archivable-crud.service.js';
+import { roleAllows } from '../../../common/permissions/utils/role-allows.js';
+import { visibleShipments } from '../../../common/permissions/utils/visible-shipments.js';
 import { QuoteService } from '../../../common/pricing/quote.service.js';
 import { sumKg } from '../../../common/travel/capacity.js';
 import { LegLimitService } from '../../../common/travel/leg-limit.service.js';
@@ -23,7 +25,6 @@ import {
   Shipment,
   ShipmentItem,
   ShipmentStatusHistory,
-  TicketLeg,
   User,
   type ShipmentStatus,
 } from '../../../database/models/index.js';
@@ -36,6 +37,8 @@ import type {
   UpdateShipmentDto,
 } from '../schemas/shipments.schemas.js';
 import type { ShipmentView, StatusChangeView } from '../types/shipments.types.js';
+import { shipmentFilters } from '../utils/shipment-filters.js';
+import { ShipmentAssigneesService } from './shipment-assignees.service.js';
 import { ShipmentLegsService } from './shipment-legs.service.js';
 
 const MAX_NUMBER_QUERY = 2_147_483_647;
@@ -60,6 +63,7 @@ export class ShipmentsService extends ArchivableCrudService<
     audit: AuditService,
     private readonly sequelize: Sequelize,
     private readonly legs: ShipmentLegsService,
+    private readonly assignees: ShipmentAssigneesService,
     private readonly legLimit: LegLimitService,
     private readonly quotes: QuoteService,
     private readonly bus: RealtimeBus,
@@ -70,7 +74,6 @@ export class ShipmentsService extends ArchivableCrudService<
     @InjectModel(CustomerAddress) private readonly addresses: typeof CustomerAddress,
     @InjectModel(CustomerPhone) private readonly phones: typeof CustomerPhone,
     @InjectModel(Category) private readonly categories: typeof Category,
-    @InjectModel(TicketLeg) private readonly ticketLegs: typeof TicketLeg,
     @InjectModel(Invoice) private readonly invoices: typeof Invoice,
   ) {
     super(db, audit, model);
@@ -89,7 +92,11 @@ export class ShipmentsService extends ArchivableCrudService<
     dto: CreateShipmentDto,
     meta: ClientMeta,
   ): Promise<ShipmentView> {
-    return this.announce(actor, await super.create(actor, dto, meta));
+    // Someone who only sees their own shipments must not lose the one they just made.
+    const assigneeIds = roleAllows(actor.role, 'viewAllShipments')
+      ? dto.assigneeIds
+      : [...new Set([...(dto.assigneeIds ?? []), actor.userId])];
+    return this.announce(actor, await super.create(actor, { ...dto, assigneeIds }, meta));
   }
 
   override async update(
@@ -98,7 +105,14 @@ export class ShipmentsService extends ArchivableCrudService<
     dto: UpdateShipmentDto,
     meta: ClientMeta,
   ): Promise<ShipmentView> {
-    return this.announce(actor, await super.update(actor, id, dto, meta));
+    const view = await super.update(actor, id, dto, meta);
+    if (dto.assigneeIds)
+      await this.bus.restrictChat(
+        actor.tenantId,
+        { targetType: 'shipment', targetId: id },
+        view.assignees.map((a) => a.id),
+      );
+    return this.announce(actor, view);
   }
 
   override async setArchived(
@@ -144,6 +158,10 @@ export class ShipmentsService extends ArchivableCrudService<
     return view;
   }
 
+  protected visibleTo(actor: Principal): WhereOptions {
+    return visibleShipments(actor);
+  }
+
   protected listInclude(): Includeable[] {
     return [{ model: Customer, attributes: [], required: true }];
   }
@@ -156,26 +174,8 @@ export class ShipmentsService extends ArchivableCrudService<
     return { [Op.or]: [byName, { number }] };
   }
 
-  protected async listFilters(
-    query: ArchivableListQuery,
-    tx: Transaction,
-  ): Promise<WhereOptions[]> {
-    const { status, paymentStatus, customerId, flightId, ticketLegId } =
-      query as ListShipmentsQuery;
-    const filters: WhereOptions[] = [];
-    if (status) filters.push({ status });
-    if (paymentStatus) filters.push({ paymentStatus });
-    if (customerId) filters.push({ customerId });
-    if (ticketLegId) filters.push({ ticketLegId });
-    if (flightId) {
-      const legs = await this.ticketLegs.findAll({
-        where: { flightId },
-        attributes: ['id'],
-        transaction: tx,
-      });
-      filters.push({ ticketLegId: { [Op.in]: legs.map((l) => l.id) } });
-    }
-    return filters;
+  protected listFilters(query: ArchivableListQuery): Promise<WhereOptions[]> {
+    return Promise.resolve(shipmentFilters(query as ListShipmentsQuery, this.sequelize));
   }
 
   protected async attributes(
@@ -218,8 +218,10 @@ export class ShipmentsService extends ArchivableCrudService<
     row: Shipment,
     dto: CreateShipmentDto | UpdateShipmentDto,
     tx: Transaction,
+    actor: Principal,
   ): Promise<void> {
     if (dto.items) await this.replaceItems(row, dto.items, tx);
+    if (dto.assigneeIds) await this.assignees.replace(actor, row, dto.assigneeIds, tx);
   }
 
   protected afterCreate(actor: Principal, row: Shipment, tx: Transaction): Promise<void> {
@@ -258,7 +260,7 @@ export class ShipmentsService extends ArchivableCrudService<
 
   protected async toViews(rows: Shipment[], tx: Transaction): Promise<ShipmentView[]> {
     if (rows.length === 0) return [];
-    const [customers, items, legs, invoices] = await Promise.all([
+    const [customers, items, legs, invoices, assignees] = await Promise.all([
       this.customers.findAll({
         where: { id: rows.map((r) => r.customerId) },
         attributes: ['id', 'name'],
@@ -279,6 +281,10 @@ export class ShipmentsService extends ArchivableCrudService<
         attributes: ['shipmentId'],
         transaction: tx,
       }),
+      this.assignees.ofShipments(
+        rows.map((r) => r.id),
+        tx,
+      ),
     ]);
     const locked = new Set(invoices.map((i) => i.shipmentId));
     const nameOf = new Map(customers.map((c) => [c.id, c.name]));
@@ -293,6 +299,7 @@ export class ShipmentsService extends ArchivableCrudService<
         priceLocked: locked.has(r.id),
         customer: { id: r.customerId, name: nameOf.get(r.customerId)! },
         leg: legs.get(r.ticketLegId)!,
+        assignees: assignees.get(r.id) ?? [],
         delivery: {
           countryCode: r.deliveryCountryCode,
           city: r.deliveryCity,

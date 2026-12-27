@@ -1,10 +1,11 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
-import type { Transaction } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import { AuditService } from '../../audit/audit.service.js';
 import type { Principal } from '../../auth/auth.types.js';
 import { ApiError } from '../../../common/api-error.js';
 import type { ClientMeta } from '../../../common/client-meta.js';
+import { visibleShipments } from '../../../common/permissions/utils/visible-shipments.js';
 import { QuoteService } from '../../../common/pricing/quote.service.js';
 import type { QuoteView } from '../../../common/pricing/quote.types.js';
 import { Shipment } from '../../../database/models/index.js';
@@ -64,7 +65,7 @@ export class ShipmentPricingService {
     lock = false,
   ): Promise<Shipment> {
     const row = await this.shipments.findOne({
-      where: { id, tenantId: actor.tenantId },
+      where: { [Op.and]: [{ id, tenantId: actor.tenantId }, visibleShipments(actor)] },
       transaction: tx,
       ...(lock && { lock: tx.LOCK.UPDATE }),
     });

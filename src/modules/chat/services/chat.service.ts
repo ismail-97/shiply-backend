@@ -6,12 +6,17 @@ import { Sequelize } from 'sequelize-typescript';
 import { AuditService } from '../../audit/audit.service.js';
 import type { Principal } from '../../auth/auth.types.js';
 import { ApiError } from '../../../common/api-error.js';
+import {
+  visibleShipments,
+  visibleShipmentsSql,
+} from '../../../common/permissions/utils/visible-shipments.js';
 import { paginate } from '../../../common/pagination/index.js';
 import {
   ChatMessage,
   ChatRead,
   Membership,
   Shipment,
+  ShipmentAssignee,
   Ticket,
   User,
   type ChatTarget,
@@ -50,6 +55,7 @@ export class ChatService {
     @InjectModel(ChatMessage) private readonly messages: typeof ChatMessage,
     @InjectModel(ChatRead) private readonly reads: typeof ChatRead,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
+    @InjectModel(ShipmentAssignee) private readonly assignees: typeof ShipmentAssignee,
     @InjectModel(Ticket) private readonly tickets: typeof Ticket,
     @InjectModel(User) private readonly users: typeof User,
     @InjectModel(Membership) private readonly memberships: typeof Membership,
@@ -101,7 +107,7 @@ export class ChatService {
   async post(actor: Principal, chat: ChatRef, dto: CreateMessageDto): Promise<MessageView> {
     const { body, fileIds, replyToId } = dto;
     await this.files.assertUploaded(actor, chat, fileIds);
-    const message = await this.run(actor, async (tx) => {
+    const { message, assigneeIds } = await this.run(actor, async (tx) => {
       await this.assertExists(actor, chat, tx);
       if (replyToId) await this.assertInChat(actor, chat, replyToId, tx);
       const row = await this.messages.create(
@@ -118,9 +124,16 @@ export class ChatService {
       await this.touch(actor, chat, tx);
       const files = await this.files.ofMessages([row.id], tx);
       const quotes = await this.quotes(actor, [row], tx);
-      return this.view(chat, row, actor.fullName, files.get(row.id), quotes.get(replyToId ?? ''));
+      const quote = quotes.get(replyToId ?? '');
+      return {
+        message: this.view(chat, row, actor.fullName, files.get(row.id), quote),
+        assigneeIds: chat.targetType === 'shipment' ? await this.assigneesOf(chat, tx) : null,
+      };
     });
-    await this.bus.emit(actor.tenantId, 'message:new', message);
+    // The event carries the text, so a shipment's goes only to those who may open it.
+    if (assigneeIds)
+      await this.bus.emitToAssignees(actor.tenantId, 'message:new', message, assigneeIds);
+    else await this.bus.emit(actor.tenantId, 'message:new', message);
     return message;
   }
 
@@ -266,6 +279,7 @@ export class ChatService {
   /** Messages from others that the caller has not read, per record. Zeroes are left out. */
   unread(actor: Principal, targetType: ChatTarget, ids: string[]): Promise<Record<string, number>> {
     const { column } = COLUMNS[targetType];
+    const scope = targetType === 'shipment' ? visibleShipmentsSql(actor, 'm.shipment_id') : '';
     return this.run(actor, async (tx) => {
       const rows = await this.sequelize.query<{ id: string; unread: number }>(
         `SELECT m.${column} AS id, count(*)::int AS unread
@@ -273,6 +287,7 @@ export class ChatService {
          LEFT JOIN chat_reads r ON r.${column} = m.${column} AND r.user_id = :userId
          WHERE m.tenant_id = :tenantId AND m.${column} IN (:ids) AND m.author_id <> :userId
            AND (r.last_read_at IS NULL OR m.created_at > r.last_read_at)
+           ${scope}
          GROUP BY m.${column}`,
         {
           replacements: { tenantId: actor.tenantId, userId: actor.userId, ids },
@@ -302,16 +317,25 @@ export class ChatService {
   }
 
   private async assertExists(actor: Principal, chat: ChatRef, tx: Transaction): Promise<void> {
-    const query = {
-      where: { id: chat.targetId, tenantId: actor.tenantId },
-      attributes: ['id'],
-      transaction: tx,
-    };
+    const where = { id: chat.targetId, tenantId: actor.tenantId };
+    const query = { attributes: ['id'], transaction: tx };
     const found =
       chat.targetType === 'shipment'
-        ? await this.shipments.findOne(query)
-        : await this.tickets.findOne(query);
+        ? await this.shipments.findOne({
+            ...query,
+            where: { [Op.and]: [where, visibleShipments(actor)] },
+          })
+        : await this.tickets.findOne({ ...query, where });
     if (!found) throw new ApiError(HttpStatus.NOT_FOUND, COLUMNS[chat.targetType].missing);
+  }
+
+  private async assigneesOf(chat: ChatRef, tx: Transaction): Promise<string[]> {
+    const rows = await this.assignees.findAll({
+      where: { shipmentId: chat.targetId },
+      attributes: ['userId'],
+      transaction: tx,
+    });
+    return rows.map((r) => r.userId);
   }
 
   /** A reply may only answer a message of the same chat. */

@@ -32,6 +32,9 @@ export class AccessPolicy {
   operate(user: Principal | null) {
     return can(user, 'operate');
   }
+  viewAllShipments(user: Principal | null) {
+    return can(user, 'viewAllShipments');
+  }
   usePortal(user: Principal | null) {
     return can(user, 'usePortal');
   }

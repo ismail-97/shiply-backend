@@ -1,10 +1,11 @@
 import { randomUUID } from 'node:crypto';
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
-import type { Transaction } from 'sequelize';
+import { Op, type Transaction } from 'sequelize';
 import type { Principal } from '../../auth/auth.types.js';
 import { ApiError } from '../../../common/api-error.js';
-import { ChatFile } from '../../../database/models/index.js';
+import { visibleShipments } from '../../../common/permissions/utils/visible-shipments.js';
+import { ChatFile, Shipment } from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import type { ChatRef } from '../../realtime/realtime.types.js';
 import { StorageService } from '../../storage/storage.service.js';
@@ -24,6 +25,7 @@ export class ChatFilesService {
     private readonly db: TenantDb,
     private readonly storage: StorageService,
     @InjectModel(ChatFile) private readonly files: typeof ChatFile,
+    @InjectModel(Shipment) private readonly shipments: typeof Shipment,
   ) {}
 
   create(
@@ -98,8 +100,18 @@ export class ChatFilesService {
   }
 
   async url(actor: Principal, id: string, inline = false): Promise<{ url: string }> {
-    const row = await this.db.run({ tenantId: actor.tenantId, userId: actor.userId }, (tx) =>
-      this.files.findOne({ where: { id, tenantId: actor.tenantId }, transaction: tx }),
+    const row = await this.db.run(
+      { tenantId: actor.tenantId, userId: actor.userId },
+      async (tx) => {
+        const { tenantId } = actor;
+        const file = await this.files.findOne({ where: { id, tenantId }, transaction: tx });
+        if (!file?.shipmentId) return file;
+        const visible = await this.shipments.count({
+          where: { [Op.and]: [{ id: file.shipmentId, tenantId }, visibleShipments(actor)] },
+          transaction: tx,
+        });
+        return visible ? file : null;
+      },
     );
     if (!row?.messageId) throw new ApiError(HttpStatus.NOT_FOUND, 'CHAT_FILE_NOT_FOUND');
     const show = inline && OPENS_IN_BROWSER.test(row.contentType);

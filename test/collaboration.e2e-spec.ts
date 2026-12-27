@@ -121,10 +121,14 @@ describe('attachments, chat and realtime (e2e)', () => {
 
   type Company = Awaited<ReturnType<typeof company>>;
 
+  /** An editor assigned to the company's shipment. */
   async function editorOf(c: Company) {
     const email = `editor-${uniq()}@test.invalid`;
     await post(c.token, '/team/invitations', { email, role: 'editor' });
-    return register(mail.last('invite', email)?.url);
+    const token = await register(mail.last('invite', email)?.url);
+    const { user } = await get(token, '/auth/me');
+    await patch(c.token, `/shipments/${c.shipment.id}`, { assigneeIds: [user.id] });
+    return token;
   }
 
   async function customerOf(c: Company) {

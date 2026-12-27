@@ -6,6 +6,7 @@ import {
   ChatRead,
   Membership,
   Shipment,
+  ShipmentAssignee,
   Ticket,
   User,
 } from '../../database/models/index.js';
@@ -21,6 +22,7 @@ import { ChatService } from './services/chat.service.js';
       ChatRead,
       Membership,
       Shipment,
+      ShipmentAssignee,
       Ticket,
       User,
     ]),

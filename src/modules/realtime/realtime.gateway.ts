@@ -1,4 +1,5 @@
-import { OnApplicationShutdown } from '@nestjs/common';
+import { Logger, OnApplicationShutdown } from '@nestjs/common';
+import { InjectModel } from '@nestjs/sequelize';
 import {
   OnGatewayConnection,
   OnGatewayInit,
@@ -6,12 +7,15 @@ import {
   WebSocketServer,
 } from '@nestjs/websockets';
 import type { Subscription } from 'rxjs';
+import { Op } from 'sequelize';
 import type { Server, Socket } from 'socket.io';
 import { z } from 'zod';
 import type { Principal } from '../auth/auth.types.js';
 import { JwtAuthProvider } from '../auth/jwt-auth.provider.js';
 import { roleAllows } from '../../common/permissions/utils/role-allows.js';
-import { CHAT_TARGETS } from '../../database/models/index.js';
+import { visibleShipments } from '../../common/permissions/utils/visible-shipments.js';
+import { CHAT_TARGETS, Shipment } from '../../database/models/index.js';
+import { TenantDb } from '../../database/tenant-db.service.js';
 import { RealtimeBus } from './realtime-bus.service.js';
 import type { ChatRef, RealtimeMessage } from './realtime.types.js';
 
@@ -22,6 +26,9 @@ interface SocketData {
 
 const roomOf = {
   tenant: (tenantId: string) => `tenant:${tenantId}`,
+  user: (tenantId: string, userId: string) => `user:${tenantId}:${userId}`,
+  /** Those who see every shipment, assigned or not. */
+  overseers: (tenantId: string) => `overseers:${tenantId}`,
   // Named under the company, so joining one can never reach another company's chat.
   chat: (tenantId: string, { targetType, targetId }: ChatRef) =>
     `chat:${tenantId}:${targetType}:${targetId}`,
@@ -37,12 +44,15 @@ const chatRef = z.object({ targetType: z.enum(CHAT_TARGETS), targetId: z.uuid() 
  */
 @WebSocketGateway()
 export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnApplicationShutdown {
+  private readonly logger = new Logger(RealtimeGateway.name);
   @WebSocketServer() private server: Server;
   private subscription?: Subscription;
 
   constructor(
     private readonly auth: JwtAuthProvider,
     private readonly bus: RealtimeBus,
+    private readonly db: TenantDb,
+    @InjectModel(Shipment) private readonly shipments: typeof Shipment,
   ) {}
 
   afterInit(server: Server): void {
@@ -58,7 +68,13 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnAp
   handleConnection(socket: Socket): void {
     const { principal, expiresAt } = socket.data as SocketData;
     const { tenantId, userId, sessionId, fullName } = principal;
-    void socket.join([roomOf.tenant(tenantId), roomOf.session(sessionId)]);
+    const seesAll = roleAllows(principal.role, 'viewAllShipments');
+    void socket.join([
+      roomOf.tenant(tenantId),
+      roomOf.session(sessionId),
+      roomOf.user(tenantId, userId),
+      ...(seesAll ? [roomOf.overseers(tenantId)] : []),
+    ]);
 
     const expiry = setTimeout(() => socket.disconnect(true), expiresAt - Date.now());
     socket.on('disconnect', () => clearTimeout(expiry));
@@ -68,8 +84,21 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnAp
         const parsed = chatRef.safeParse(body);
         if (parsed.success) handle(parsed.data);
       });
-    on('chat:join', (chat) => void socket.join(roomOf.chat(tenantId, chat)));
-    on('chat:leave', (chat) => void socket.leave(roomOf.chat(tenantId, chat)));
+    // Chats on screen: one may be closed again before its check comes back.
+    const wanted = new Set<string>();
+    on('chat:join', (chat) => {
+      const room = roomOf.chat(tenantId, chat);
+      wanted.add(room);
+      this.mayJoin(principal, chat).then(
+        (ok) => ok && wanted.has(room) && void socket.join(room),
+        (err: Error) => this.logger.warn(`chat join check failed: ${err.message}`),
+      );
+    });
+    on('chat:leave', (chat) => {
+      const room = roomOf.chat(tenantId, chat);
+      wanted.delete(room);
+      void socket.leave(room);
+    });
     on('chat:typing', (chat) => {
       if (!socket.rooms.has(roomOf.chat(tenantId, chat))) return;
       void this.bus.emit(tenantId, 'typing', { ...chat, userId, name: fullName }, chat);
@@ -89,11 +118,38 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnAp
     return true;
   }
 
+  /** Only a shipment's chat is limited, and only for those who do not see every shipment. */
+  private async mayJoin(principal: Principal, chat: ChatRef): Promise<boolean> {
+    if (chat.targetType !== 'shipment' || roleAllows(principal.role, 'viewAllShipments'))
+      return true;
+    const { tenantId, userId } = principal;
+    const found = await this.db.run({ tenantId, userId }, (tx) =>
+      this.shipments.count({
+        where: { [Op.and]: [{ id: chat.targetId, tenantId }, visibleShipments(principal)] },
+        transaction: tx,
+      }),
+    );
+    return found > 0;
+  }
+
   private deliver(message: RealtimeMessage): void {
     if (message.kind === 'event') {
-      const { tenantId, chat, name, data } = message;
-      const room = chat ? roomOf.chat(tenantId, chat) : roomOf.tenant(tenantId);
-      this.server.local.to(room).emit(name, data);
+      const { tenantId, chat, assigneeIds, name, data } = message;
+      const rooms = assigneeIds
+        ? [roomOf.overseers(tenantId), ...assigneeIds.map((id) => roomOf.user(tenantId, id))]
+        : chat
+          ? roomOf.chat(tenantId, chat)
+          : roomOf.tenant(tenantId);
+      this.server.local.to(rooms).emit(name, data);
+      return;
+    }
+    if (message.kind === 'restrict') {
+      const { tenantId, chat, assigneeIds } = message;
+      const room = roomOf.chat(tenantId, chat);
+      this.server.local
+        .in(room)
+        .except([roomOf.overseers(tenantId), ...assigneeIds.map((id) => roomOf.user(tenantId, id))])
+        .socketsLeave(room);
       return;
     }
     const { sessionId, userId, tenantId } = message;

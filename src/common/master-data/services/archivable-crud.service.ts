@@ -60,8 +60,18 @@ export abstract class ArchivableCrudService<
   protected abstract toViews(rows: M[], tx: Transaction): Promise<V[]>;
 
   /** Hook for related rows (phones, addresses). Runs after the row is written, same transaction. */
-  protected saveRelations(_row: M, _dto: C | U, _tx: Transaction): Promise<void> {
+  protected saveRelations(
+    _row: M,
+    _dto: C | U,
+    _tx: Transaction,
+    _actor: Principal,
+  ): Promise<void> {
     return Promise.resolve();
+  }
+
+  /** Rows the caller may reach, on top of their company's. Applies to every read and write. */
+  protected visibleTo(_actor: Principal): WhereOptions {
+    return {};
   }
 
   /** Extra list conditions for feature-specific query parameters. */
@@ -125,7 +135,7 @@ export abstract class ArchivableCrudService<
 
   list(actor: Principal, query: ArchivableListQuery): Promise<Paginated<V>> {
     return this.db.run(this.scope(actor), async (tx) => {
-      const filters: WhereOptions[] = [{ tenantId: actor.tenantId }];
+      const filters: WhereOptions[] = [{ tenantId: actor.tenantId }, this.visibleTo(actor)];
       if (query.archived === 'active') filters.push({ archivedAt: null });
       if (query.archived === 'archived') filters.push({ archivedAt: { [Op.ne]: null } });
       const search = this.searchFilter(query.q);
@@ -159,7 +169,7 @@ export abstract class ArchivableCrudService<
           { ...dto, ...extra, tenantId: actor.tenantId } as never,
           { transaction: tx },
         );
-        await this.saveRelations(row, dto, tx);
+        await this.saveRelations(row, dto, tx, actor);
         await this.afterCreate(actor, row, tx);
         return { id: row.id, view: (await this.toViews([row], tx))[0] };
       }),
@@ -175,7 +185,7 @@ export abstract class ArchivableCrudService<
         await this.beforeSave(actor, row, dto, tx);
         const extra = await this.attributes(actor, row, dto, tx);
         await row.update({ ...dto, ...extra } as never, { transaction: tx });
-        await this.saveRelations(row, dto, tx);
+        await this.saveRelations(row, dto, tx, actor);
         return (await this.toViews([row], tx))[0];
       }),
     );
@@ -210,7 +220,9 @@ export abstract class ArchivableCrudService<
     lock = false,
   ): Promise<M> {
     const row = await this.model.findOne({
-      where: { id, tenantId: actor.tenantId } as unknown as WhereOptions<M>,
+      where: {
+        [Op.and]: [{ id, tenantId: actor.tenantId }, this.visibleTo(actor)],
+      } as unknown as WhereOptions<M>,
       transaction: tx,
       ...(lock && { lock: tx.LOCK.UPDATE }),
     });

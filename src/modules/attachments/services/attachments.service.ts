@@ -8,6 +8,7 @@ import { ApiError, type ErrorCode } from '../../../common/api-error.js';
 import type { ClientMeta } from '../../../common/client-meta.js';
 import { paginate, type Paginated } from '../../../common/pagination/index.js';
 import type { Ability } from '../../../common/permissions/types/ability.types.js';
+import { visibleShipments } from '../../../common/permissions/utils/visible-shipments.js';
 import { roleAllows } from '../../../common/permissions/utils/role-allows.js';
 import {
   Attachment,
@@ -59,6 +60,7 @@ export class AttachmentsService {
     const { targetType, targetId, archived } = query;
     this.assertAllowed(actor, targetType);
     return this.run(actor, async (tx) => {
+      await this.assertOwnerExists(actor, targetType, targetId, tx);
       const page = await paginate(this.attachments, query, {
         where: {
           tenantId: actor.tenantId,
@@ -86,12 +88,7 @@ export class AttachmentsService {
       throw new ApiError(HttpStatus.FORBIDDEN, 'IMPORT_NOT_ALLOWED');
     const row = await this.run(actor, async (tx) => {
       const { tenantId } = actor;
-      const owner = await this.ownerModel(targetType).findOne({
-        where: { id: targetId, tenantId },
-        attributes: ['id'],
-        transaction: tx,
-      });
-      if (!owner) throw new ApiError(HttpStatus.NOT_FOUND, TARGETS[targetType].notFound);
+      await this.assertOwnerExists(actor, targetType, targetId, tx);
       const held = await this.attachments.count({
         where: {
           tenantId,
@@ -244,14 +241,43 @@ export class AttachmentsService {
     if (!own) throw new ApiError(HttpStatus.NOT_FOUND, 'SHIPMENT_NOT_FOUND');
   }
 
-  /** A file the caller's role may not see is reported as missing. */
+  /** A shipment the caller is not assigned to counts as missing. */
+  private async ownerExists(
+    actor: Principal,
+    type: AttachmentTarget,
+    id: string,
+    tx: Transaction,
+  ): Promise<boolean> {
+    const scope = type === 'shipment' ? visibleShipments(actor) : {};
+    const owner = await this.ownerModel(type).findOne({
+      where: { [Op.and]: [{ id, tenantId: actor.tenantId }, scope] },
+      attributes: ['id'],
+      transaction: tx,
+    });
+    return owner !== null;
+  }
+
+  private async assertOwnerExists(
+    actor: Principal,
+    type: AttachmentTarget,
+    id: string,
+    tx: Transaction,
+  ): Promise<void> {
+    if (!(await this.ownerExists(actor, type, id, tx)))
+      throw new ApiError(HttpStatus.NOT_FOUND, TARGETS[type].notFound);
+  }
+
+  /** A file the caller may not see is reported as missing. */
   private async mustFind(actor: Principal, id: string, tx: Transaction): Promise<Attachment> {
     const row = await this.attachments.findOne({
       where: { id, tenantId: actor.tenantId },
       transaction: tx,
     });
-    if (!row || !roleAllows(actor.role, TARGETS[row.targetType].ability))
-      throw new ApiError(HttpStatus.NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
+    const visible =
+      row &&
+      roleAllows(actor.role, TARGETS[row.targetType].ability) &&
+      (!row.shipmentId || (await this.ownerExists(actor, 'shipment', row.shipmentId, tx)));
+    if (!visible) throw new ApiError(HttpStatus.NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
     return row;
   }
 

@@ -7,17 +7,23 @@ import { clientMeta } from '../../../common/client-meta.js';
 import { idParamSchema } from '../../../common/master-data/schemas/master.schemas.js';
 import { AccessPolicy } from '../../../common/permissions/policies/access.policy.js';
 import {
+  assigneeOptionsQuerySchema,
   changeStatusSchema,
   createShipmentSchema,
+  filterLabelsQuerySchema,
   legOptionsQuerySchema,
   listShipmentsQuerySchema,
   updateShipmentSchema,
+  type AssigneeOptionsQuery,
   type ChangeStatusDto,
   type CreateShipmentDto,
+  type FilterLabelsQuery,
   type LegOptionsQuery,
   type ListShipmentsQuery,
   type UpdateShipmentDto,
 } from '../schemas/shipments.schemas.js';
+import { ShipmentAssigneesService } from '../services/shipment-assignees.service.js';
+import { ShipmentFilterLabelsService } from '../services/shipment-filter-labels.service.js';
 import { ShipmentLegsService } from '../services/shipment-legs.service.js';
 import { ShipmentsService } from '../services/shipments.service.js';
 
@@ -26,6 +32,8 @@ export class ShipmentsController {
   constructor(
     private readonly service: ShipmentsService,
     private readonly legs: ShipmentLegsService,
+    private readonly assignees: ShipmentAssigneesService,
+    private readonly filterLabels: ShipmentFilterLabelsService,
   ) {}
 
   @Can(AccessPolicy, 'operate')
@@ -45,6 +53,24 @@ export class ShipmentsController {
     @Query({ schema: legOptionsQuerySchema }) query: LegOptionsQuery,
   ) {
     return this.legs.options(user, query);
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Get('assignee-options')
+  assigneeOptions(
+    @CurrentUser() user: Principal,
+    @Query({ schema: assigneeOptionsQuerySchema }) query: AssigneeOptionsQuery,
+  ) {
+    return this.assignees.options(user, query);
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Get('filter-labels')
+  labels(
+    @CurrentUser() user: Principal,
+    @Query({ schema: filterLabelsQuerySchema }) query: FilterLabelsQuery,
+  ) {
+    return this.filterLabels.labels(user, query);
   }
 
   @Can(AccessPolicy, 'operate')

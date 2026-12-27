@@ -8,5 +8,15 @@ export interface ChatRef {
 
 /** What one instance tells the others. Delivered to every instance, including the sender. */
 export type RealtimeMessage =
-  | { kind: 'event'; tenantId: string; chat?: ChatRef; name: string; data: unknown }
+  | {
+      kind: 'event';
+      tenantId: string;
+      chat?: ChatRef;
+      /** Only these people, plus those who see every shipment. */
+      assigneeIds?: string[];
+      name: string;
+      data: unknown;
+    }
+  /** Puts everyone who can no longer open a shipment out of its chat. */
+  | { kind: 'restrict'; tenantId: string; chat: ChatRef; assigneeIds: string[] }
   | { kind: 'revoke'; sessionId?: string; userId?: string; tenantId?: string };

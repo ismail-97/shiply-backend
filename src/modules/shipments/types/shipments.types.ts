@@ -34,6 +34,18 @@ export interface StatusChangeView {
   changedBy: string;
 }
 
+/** `id` is the user's id. */
+export interface AssigneeView {
+  id: string;
+  name: string;
+}
+
+export interface FilterLabelsView {
+  flights: FlightSummary[];
+  travelers: { id: string; name: string }[];
+  assignees: AssigneeView[];
+}
+
 export interface ShipmentView {
   id: string;
   number: number;
@@ -43,6 +55,7 @@ export interface ShipmentView {
   priceLocked: boolean;
   customer: { id: string; name: string };
   leg: LegView;
+  assignees: AssigneeView[];
   delivery: DeliveryView;
   notes: string | null;
   items: ShipmentItemView[];

@@ -61,6 +61,8 @@ export type ErrorCode =
   | 'INVALID_PAID_SHARE'
   | 'MONEY_NOT_ALLOWED'
   | 'SHIPMENT_NOT_FOUND'
+  /** Not an active member of the team, or a customer login. */
+  | 'ASSIGNEE_NOT_FOUND'
   | 'ADDRESS_NOT_FOUND'
   | 'PHONE_NOT_FOUND'
   /** Archiving or removing would orphan shipments that ride on it. */
