@@ -1,5 +1,4 @@
 import { z } from 'zod';
-import { archivedFilter } from '../../../common/master-data/schemas/master.schemas.js';
 import { listQuerySchema } from '../../../common/pagination/schemas/list-query.schema.js';
 import { ATTACHMENT_TARGETS } from '../../../database/models/index.js';
 
@@ -30,10 +29,7 @@ export const createAttachmentSchema = z.object({
 });
 export type CreateAttachmentDto = z.infer<typeof createAttachmentSchema>;
 
-export const listAttachmentsQuerySchema = listQuerySchema(['created']).extend({
-  ...target,
-  archived: archivedFilter,
-});
+export const listAttachmentsQuerySchema = listQuerySchema(['created']).extend(target);
 export type ListAttachmentsQuery = z.infer<typeof listAttachmentsQuerySchema>;
 
 export const MAX_PIECES = 9999;
@@ -46,6 +42,21 @@ export const updateAttachmentSchema = z
   })
   .refine((v) => v.shared !== undefined || v.pieces !== undefined);
 export type UpdateAttachmentDto = z.infer<typeof updateAttachmentSchema>;
+
+export const IMAGE_TYPES = ['image/jpeg', 'image/png', 'image/webp'] as const;
+
+/** The browser turns the picture itself and announces the turned copy, as for a new file. */
+export const startRotationSchema = z.object({
+  contentType: z.enum(IMAGE_TYPES),
+  size: z.number().int().min(1).max(MAX_FILE_BYTES),
+});
+export type StartRotationDto = z.infer<typeof startRotationSchema>;
+
+export const finishRotationSchema = z.object({
+  uploadId: z.uuid(),
+  contentType: z.enum(IMAGE_TYPES),
+});
+export type FinishRotationDto = z.infer<typeof finishRotationSchema>;
 
 export const portalFilesQuerySchema = listQuerySchema(['created']);
 export type PortalFilesQuery = z.infer<typeof portalFilesQuerySchema>;

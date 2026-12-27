@@ -15,6 +15,7 @@ const uniq = () => randomUUID().slice(0, 8);
 class FakeStorage {
   readonly objects = new Map<string, number>();
   lastKey = '';
+  failsToDelete = false;
   async uploadUrl(key: string) {
     this.lastKey = key;
     return `https://storage.test/put/${key}`;
@@ -27,6 +28,10 @@ class FakeStorage {
   }
   async sizeOf(key: string) {
     return this.objects.get(key) ?? null;
+  }
+  async delete(key: string) {
+    if (this.failsToDelete) throw new Error('storage is down');
+    this.objects.delete(key);
   }
   put(size: number) {
     this.objects.set(this.lastKey, size);
@@ -71,6 +76,8 @@ describe('attachments, chat and realtime (e2e)', () => {
     (await http().post(path).set(as(token)).send(body).expect(status)).body;
   const patch = async (token: string, path: string, body: object, status = 200) =>
     (await http().patch(path).set(as(token)).send(body).expect(status)).body;
+  const del = async (token: string, path: string, status = 204) =>
+    (await http().delete(path).set(as(token)).expect(status)).body;
   const get = async (token: string, path: string, status = 200) =>
     (await http().get(path).set(as(token)).expect(status)).body;
 
@@ -189,9 +196,63 @@ describe('attachments, chat and realtime (e2e)', () => {
       // Asked to show the file, the link opens it in the browser instead of saving it.
       expect((await get(c.token, `/attachments/${id}/url?inline=true`)).url).toContain('/get/');
       await get(c.token, `/attachments/${id}/url?inline=maybe`, 400);
+    });
 
-      await post(c.token, `/attachments/${id}/archive`, {}, 200);
+    it('deletes a removed file from storage and from the list', async () => {
+      const c = await company();
+      const list = `/attachments?targetType=shipment&targetId=${c.shipment.id}`;
+      const id = await upload(c.token, 'shipment', c.shipment.id);
+      const key = storage.lastKey;
+      const other = await company();
+      await del(other.token, `/attachments/${id}`, 404);
+
+      // When storage cannot delete, the file stays listed and can be removed again.
+      storage.failsToDelete = true;
+      await del(c.token, `/attachments/${id}`, 500);
+      storage.failsToDelete = false;
+      expect((await get(c.token, list)).items).toHaveLength(1);
+      expect(storage.objects.has(key)).toBe(true);
+
+      await del(c.token, `/attachments/${id}`);
+      expect(storage.objects.has(key)).toBe(false);
       expect((await get(c.token, list)).items).toEqual([]);
+      await del(c.token, `/attachments/${id}`, 404);
+    });
+
+    it('puts a turned copy in place of a picture and deletes the old one', async () => {
+      const c = await company();
+      const list = `/attachments?targetType=shipment&targetId=${c.shipment.id}`;
+      const id = await upload(c.token, 'shipment', c.shipment.id);
+      const old = storage.lastKey;
+      await patch(c.token, `/attachments/${id}`, { shared: true, pieces: 3 });
+
+      const base = `/attachments/${id}/rotation`;
+      const turned = { contentType: 'image/png', size: 999 };
+      const { uploadId } = await post(c.token, base, turned);
+      const done = { uploadId, contentType: 'image/png' };
+      expect((await post(c.token, `${base}/complete`, done, 409)).code).toBe('UPLOAD_INCOMPLETE');
+      expect(storage.objects.has(old)).toBe(true);
+
+      storage.put(999);
+      const fresh = storage.lastKey;
+      const view = await post(c.token, `${base}/complete`, done, 200);
+      expect(view).toMatchObject({ id, size: 999, shared: true, pieces: 3, fileName: 'photo.png' });
+      expect(view.previewUrl).toContain(fresh);
+      expect(storage.objects.has(old)).toBe(false);
+      // Sent twice, it must not delete the picture it just put in place.
+      await post(c.token, `${base}/complete`, done, 200);
+      expect(storage.objects.has(fresh)).toBe(true);
+      expect((await get(c.token, list)).items).toHaveLength(1);
+
+      const other = await company();
+      await post(other.token, base, turned, 404);
+      await post(other.token, `${base}/complete`, done, 404);
+      await post(c.token, base, { ...turned, contentType: 'application/pdf' }, 400);
+      const pdf = file('shipment', c.shipment.id, { contentType: 'application/pdf' });
+      const { id: pdfId } = await post(c.token, '/attachments', pdf);
+      storage.put(1234);
+      await post(c.token, `/attachments/${pdfId}/complete`, {}, 200);
+      await post(c.token, `/attachments/${pdfId}/rotation`, turned, 404);
     });
 
     it('rejects other types, oversized files and unknown records', async () => {

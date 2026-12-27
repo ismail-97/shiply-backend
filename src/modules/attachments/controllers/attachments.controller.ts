@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
 import type { Request } from 'express';
@@ -9,10 +20,14 @@ import { idParamSchema } from '../../../common/master-data/schemas/master.schema
 import { AccessPolicy } from '../../../common/permissions/policies/access.policy.js';
 import {
   createAttachmentSchema,
+  finishRotationSchema,
   listAttachmentsQuerySchema,
+  startRotationSchema,
   updateAttachmentSchema,
   type CreateAttachmentDto,
+  type FinishRotationDto,
   type ListAttachmentsQuery,
+  type StartRotationDto,
   type UpdateAttachmentDto,
 } from '../schemas/attachments.schemas.js';
 import { AttachmentsService } from '../services/attachments.service.js';
@@ -73,24 +88,35 @@ export class AttachmentsController {
   }
 
   @Can(AccessPolicy, 'operate')
-  @Post(':id/archive')
-  @HttpCode(200)
-  archive(
+  @Post(':id/rotation')
+  startRotation(
     @CurrentUser() user: Principal,
     @Param('id', { schema: idParamSchema }) id: string,
-    @Req() req: Request,
+    @Body({ schema: startRotationSchema }) dto: StartRotationDto,
   ) {
-    return this.service.setArchived(user, id, true, clientMeta(req));
+    return this.service.startRotation(user, id, dto);
   }
 
   @Can(AccessPolicy, 'operate')
-  @Post(':id/unarchive')
+  @Post(':id/rotation/complete')
   @HttpCode(200)
-  unarchive(
+  finishRotation(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Body({ schema: finishRotationSchema }) dto: FinishRotationDto,
+    @Req() req: Request,
+  ) {
+    return this.service.finishRotation(user, id, dto, clientMeta(req));
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Delete(':id')
+  @HttpCode(204)
+  remove(
     @CurrentUser() user: Principal,
     @Param('id', { schema: idParamSchema }) id: string,
     @Req() req: Request,
   ) {
-    return this.service.setArchived(user, id, false, clientMeta(req));
+    return this.service.remove(user, id, clientMeta(req));
   }
 }

@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { HttpStatus, Injectable, Logger } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
 import { Op, type ModelStatic, type Transaction } from 'sequelize';
 import { AuditService } from '../../audit/audit.service.js';
@@ -23,11 +23,14 @@ import { TenantDb } from '../../../database/tenant-db.service.js';
 import { StorageService } from '../../storage/storage.service.js';
 import type {
   CreateAttachmentDto,
+  FinishRotationDto,
+  StartRotationDto,
   UpdateAttachmentDto,
   ListAttachmentsQuery,
   PortalFilesQuery,
 } from '../schemas/attachments.schemas.js';
 import type { AttachmentView, PortalFileView } from '../types/attachments.types.js';
+import { nameForType } from '../utils/name-for-type.js';
 
 const MAX_PER_TARGET = 50;
 /** Long enough for a list on screen to finish loading its images. */
@@ -44,6 +47,8 @@ const TARGETS: Record<AttachmentTarget, { ability: Ability; notFound: ErrorCode 
 
 @Injectable()
 export class AttachmentsService {
+  private readonly logger = new Logger(AttachmentsService.name);
+
   constructor(
     private readonly db: TenantDb,
     private readonly audit: AuditService,
@@ -57,7 +62,7 @@ export class AttachmentsService {
   ) {}
 
   list(actor: Principal, query: ListAttachmentsQuery): Promise<Paginated<AttachmentView>> {
-    const { targetType, targetId, archived } = query;
+    const { targetType, targetId } = query;
     this.assertAllowed(actor, targetType);
     return this.run(actor, async (tx) => {
       await this.assertOwnerExists(actor, targetType, targetId, tx);
@@ -66,8 +71,7 @@ export class AttachmentsService {
           tenantId: actor.tenantId,
           [`${targetType}Id`]: targetId,
           uploadedAt: { [Op.ne]: null },
-          ...(archived === 'active' && { archivedAt: null }),
-          ...(archived === 'archived' && { archivedAt: { [Op.ne]: null } }),
+          archivedAt: null,
         },
         sortMap: { created: 'createdAt' },
         transaction: tx,
@@ -163,20 +167,55 @@ export class AttachmentsService {
     return view;
   }
 
-  async setArchived(
+  /** Hands out an upload URL for a turned copy; the picture changes once `finishRotation` sees it. */
+  async startRotation(
     actor: Principal,
     id: string,
-    archived: boolean,
+    dto: StartRotationDto,
+  ): Promise<{ uploadId: string; uploadUrl: string }> {
+    const row = await this.run(actor, (tx) => this.mustFindImage(actor, id, tx));
+    const uploadId = randomUUID();
+    const key = this.rotationKey(row, uploadId);
+    return { uploadId, uploadUrl: await this.storage.uploadUrl(key, dto.contentType, dto.size) };
+  }
+
+  /** Puts the turned copy in place of the picture, then deletes the old one from storage. */
+  async finishRotation(
+    actor: Principal,
+    id: string,
+    { uploadId, contentType }: FinishRotationDto,
     meta: ClientMeta,
   ): Promise<AttachmentView> {
-    const { row, view } = await this.run(actor, async (tx) => {
-      const found = await this.mustFind(actor, id, tx);
-      await found.update({ archivedAt: archived ? new Date() : null }, { transaction: tx });
-      return { row: found, view: (await this.toViews([found], tx))[0] };
+    const seen = await this.run(actor, (tx) => this.mustFindImage(actor, id, tx));
+    const storageKey = this.rotationKey(seen, uploadId);
+    const size = await this.storage.sizeOf(storageKey);
+    if (!size) throw new ApiError(HttpStatus.CONFLICT, 'UPLOAD_INCOMPLETE');
+    const { row, old, view } = await this.run(actor, async (tx) => {
+      const found = await this.mustFindImage(actor, id, tx, true);
+      const before = found.storageKey;
+      const fileName = nameForType(found.fileName, found.contentType, contentType);
+      await found.update({ storageKey, size, contentType, fileName }, { transaction: tx });
+      return { row: found, old: before, view: (await this.toViews([found], tx))[0] };
     });
-    const action = archived ? 'attachment.archived' : 'attachment.unarchived';
-    await this.record(actor, action, row, meta);
+    // The same request sent twice finds its own copy already in place.
+    if (old === storageKey) return view;
+    await this.discard(old);
+    await this.record(actor, 'attachment.rotated', row, meta);
     return view;
+  }
+
+  /** Deletes the file for good. Storage goes first: if it fails, the file is still listed to retry. */
+  async remove(actor: Principal, id: string, meta: ClientMeta): Promise<void> {
+    const seen = await this.run(actor, (tx) => this.mustFind(actor, id, tx));
+    await this.storage.delete(seen.storageKey);
+    const row = await this.run(actor, async (tx) => {
+      const found = await this.mustFind(actor, id, tx, true);
+      await found.destroy({ transaction: tx });
+      return found;
+    });
+    // Someone turned the picture in the meantime.
+    if (row.storageKey !== seen.storageKey) await this.discard(row.storageKey);
+    await this.record(actor, 'attachment.deleted', row, meta);
   }
 
   portalList(
@@ -268,10 +307,16 @@ export class AttachmentsService {
   }
 
   /** A file the caller may not see is reported as missing. */
-  private async mustFind(actor: Principal, id: string, tx: Transaction): Promise<Attachment> {
+  private async mustFind(
+    actor: Principal,
+    id: string,
+    tx: Transaction,
+    lock = false,
+  ): Promise<Attachment> {
     const row = await this.attachments.findOne({
       where: { id, tenantId: actor.tenantId },
       transaction: tx,
+      lock,
     });
     const visible =
       row &&
@@ -279,6 +324,33 @@ export class AttachmentsService {
       (!row.shipmentId || (await this.ownerExists(actor, 'shipment', row.shipmentId, tx)));
     if (!visible) throw new ApiError(HttpStatus.NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
     return row;
+  }
+
+  private async mustFindImage(
+    actor: Principal,
+    id: string,
+    tx: Transaction,
+    lock = false,
+  ): Promise<Attachment> {
+    const row = await this.mustFind(actor, id, tx, lock);
+    if (!row.uploadedAt || row.archivedAt || !row.contentType.startsWith('image/'))
+      throw new ApiError(HttpStatus.NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
+    return row;
+  }
+
+  /** Holds the attachment's id, so an upload for one picture can never be put on another. */
+  private rotationKey(row: Attachment, uploadId: string): string {
+    const targetId = row.shipmentId ?? row.ticketId ?? row.travelerId ?? row.paymentId;
+    return `${row.tenantId}/${row.targetType}/${targetId}/${row.id}/${uploadId}`;
+  }
+
+  /** For a file nothing points at any more: the caller's change stands even if this fails. */
+  private async discard(key: string): Promise<void> {
+    try {
+      await this.storage.delete(key);
+    } catch (err) {
+      this.logger.error(`stored file ${key} was replaced but not deleted: ${String(err)}`);
+    }
   }
 
   private assertAllowed(actor: Principal, type: AttachmentTarget): void {
@@ -314,7 +386,6 @@ export class AttachmentsService {
         createdBy: nameOf.get(r.createdBy)!,
         sentBy: r.sentBy,
         sentAt: r.sentAt,
-        archivedAt: r.archivedAt,
       })),
     );
   }

@@ -275,7 +275,9 @@ describe('shipment assignees (e2e)', () => {
     await post(editor.token, '/attachments', newFile, 404);
     await post(editor.token, `/attachments/${fileId}/complete`, {}, 404);
     await patch(editor.token, `/attachments/${fileId}`, { pieces: 3 }, 404);
-    await post(editor.token, `/attachments/${fileId}/archive`, {}, 404);
+    const turned = { contentType: 'image/jpeg', size: 10 };
+    await post(editor.token, `/attachments/${fileId}/rotation`, turned, 404);
+    await http().delete(`/attachments/${fileId}`).set(as(editor.token)).expect(404);
     expect((await get(editor.token, '/shipments')).meta.total).toBe(0);
     expect(await get(editor.token, unread)).toEqual({});
     const board = '/dashboard?today=2030-03-10';

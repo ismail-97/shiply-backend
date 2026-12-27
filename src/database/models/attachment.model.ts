@@ -3,7 +3,7 @@ import { Column, DataType, Model, PrimaryKey, Table } from 'sequelize-typescript
 export const ATTACHMENT_TARGETS = ['shipment', 'ticket', 'traveler', 'payment'] as const;
 export type AttachmentTarget = (typeof ATTACHMENT_TARGETS)[number];
 
-/** RLS: tenant-scoped. Archived, never deleted. */
+/** RLS: tenant-scoped. Removing one deletes the row and the stored file. */
 @Table({ tableName: 'attachments', underscored: true })
 export class Attachment extends Model {
   @PrimaryKey
@@ -60,6 +60,7 @@ export class Attachment extends Model {
   @Column({ field: 'created_by', type: DataType.UUID })
   createdBy: string;
 
+  /** Only on files hidden before removing meant deleting. They are never listed. */
   @Column({ field: 'archived_at', type: DataType.DATE })
   archivedAt: Date | null;
 

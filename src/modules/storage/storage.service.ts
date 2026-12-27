@@ -1,5 +1,6 @@
 import {
   CreateBucketCommand,
+  DeleteObjectCommand,
   GetObjectCommand,
   HeadBucketCommand,
   HeadObjectCommand,
@@ -105,6 +106,11 @@ export class StorageService implements OnModuleInit {
       if (err instanceof NotFound) return null;
       throw err;
     }
+  }
+
+  /** Deletes the object for good. One that is already gone counts as deleted. */
+  async delete(key: string): Promise<void> {
+    await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
   }
 
   private async ensureBucket(): Promise<void> {
