@@ -10,11 +10,6 @@ export interface PortalFileView {
   previewUrl: string | null;
 }
 
-/** A picture of one of the shipments on a ticket leg; `targetId` is the shipment. */
-export interface LegPictureView extends AttachmentView {
-  customerName: string;
-}
-
 export interface AttachmentView extends PortalFileView {
   targetType: AttachmentTarget;
   targetId: string;
@@ -24,4 +19,13 @@ export interface AttachmentView extends PortalFileView {
   /** The sender in the chat it was imported from, with the time it was sent. */
   sentBy: string | null;
   sentAt: Date | null;
+}
+
+export interface ShipmentPicturesView {
+  shipmentId: string;
+  customerName: string;
+  flightNumber: string;
+  /** Airport wall-clock time. */
+  departsAt: string;
+  pictures: AttachmentView[];
 }

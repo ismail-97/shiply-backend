@@ -40,6 +40,10 @@ export interface AssigneeView {
   name: string;
 }
 
+export interface ShipmentAssigneeView extends AssigneeView {
+  avatarUrl: string | null;
+}
+
 export interface FilterLabelsView {
   flights: FlightSummary[];
   travelers: { id: string; name: string }[];
@@ -55,7 +59,7 @@ export interface ShipmentView {
   priceLocked: boolean;
   customer: { id: string; name: string };
   leg: LegView;
-  assignees: AssigneeView[];
+  assignees: ShipmentAssigneeView[];
   delivery: DeliveryView;
   notes: string | null;
   items: ShipmentItemView[];

@@ -33,6 +33,12 @@ class FakeStorage {
     if (this.failsToDelete) throw new Error('storage is down');
     this.objects.delete(key);
   }
+  discard(key: string) {
+    return this.delete(key);
+  }
+  async steadyUrl(key: string) {
+    return `https://storage.test/steady/${key}`;
+  }
   put(size: number) {
     this.objects.set(this.lastKey, size);
   }
@@ -219,14 +225,14 @@ describe('attachments, chat and realtime (e2e)', () => {
       await del(c.token, `/attachments/${id}`, 404);
     });
 
-    it('puts a turned copy in place of a picture and deletes the old one', async () => {
+    it('puts an edited copy in place of a picture and deletes the old one', async () => {
       const c = await company();
       const list = `/attachments?targetType=shipment&targetId=${c.shipment.id}`;
       const id = await upload(c.token, 'shipment', c.shipment.id);
       const old = storage.lastKey;
       await patch(c.token, `/attachments/${id}`, { shared: true, pieces: 3 });
 
-      const base = `/attachments/${id}/rotation`;
+      const base = `/attachments/${id}/replacement`;
       const turned = { contentType: 'image/png', size: 999 };
       const { uploadId } = await post(c.token, base, turned);
       const done = { uploadId, contentType: 'image/png' };
@@ -252,7 +258,7 @@ describe('attachments, chat and realtime (e2e)', () => {
       const { id: pdfId } = await post(c.token, '/attachments', pdf);
       storage.put(1234);
       await post(c.token, `/attachments/${pdfId}/complete`, {}, 200);
-      await post(c.token, `/attachments/${pdfId}/rotation`, turned, 404);
+      await post(c.token, `/attachments/${pdfId}/replacement`, turned, 404);
     });
 
     it('rejects other types, oversized files and unknown records', async () => {
@@ -296,7 +302,7 @@ describe('attachments, chat and realtime (e2e)', () => {
       expect((await patch(c.token, `/attachments/${id}`, { pieces: null })).pieces).toBeNull();
     });
 
-    it('lists the pictures of a ticket leg, for the shipments the caller may open', async () => {
+    it('lists the pictures of filtered shipments, for those the caller may open', async () => {
       const c = await company();
       const legId = c.ticket.legs[0].id as string;
       const mine = await upload(c.token, 'shipment', c.shipment.id);
@@ -314,23 +320,83 @@ describe('attachments, chat and realtime (e2e)', () => {
       await upload(c.token, 'ticket', c.ticket.id);
       await post(c.token, '/attachments', file('shipment', other));
 
-      const path = `/attachments/leg-pictures?ticketLegId=${legId}`;
-      const ids = async (token: string) =>
-        (await get(token, path)).items.map((i: { id: string }) => i.id).sort();
+      const path = `/attachments/shipment-pictures?ticketLegId=${legId}`;
+      type Group = { shipmentId: string; pictures: { id: string }[] };
+      const ids = async (token: string, at = path) =>
+        ((await get(token, at)).items as Group[])
+          .flatMap((g) => g.pictures.map((p) => p.id))
+          .sort();
       expect(await ids(c.token)).toEqual([mine, theirs].sort());
       const { items, meta } = await get(c.token, `${path}&limit=1`);
       expect(meta).toMatchObject({ total: 2, hasMore: true });
-      expect(items[0].previewUrl).toContain('/get/');
-      const named = (await get(c.token, path)).items.find((i: { id: string }) => i.id === theirs);
-      expect(named).toMatchObject({ customerName: 'Sami', targetId: other });
+      expect(items).toHaveLength(1);
+      const { items: groups } = await get(c.token, path);
+      expect(groups.find((g: Group) => g.shipmentId === other)).toMatchObject({
+        customerName: 'Sami',
+        flightNumber: 'TK690',
+        departsAt: '2030-03-10T14:30',
+        pictures: [{ id: theirs, previewUrl: expect.stringContaining('/get/') }],
+      });
+
+      // The filters and the search of the shipment list.
+      const all = '/attachments/shipment-pictures';
+      await patch(c.token, `/shipments/${other}/status`, { status: 'prepared' });
+      expect(await ids(c.token, `${all}?status=prepared`)).toEqual([theirs]);
+      expect(await ids(c.token, `${all}?q=sami`)).toEqual([theirs]);
+      expect(await ids(c.token, `${all}?departsFrom=2030-03-11`)).toEqual([]);
+      await get(c.token, `${all}?status=nope`, 400);
 
       // An editor gets only the shipments they are on, and another company nothing.
-      expect(await ids(await editorOf(c))).toEqual([mine]);
-      expect(await ids((await company()).token)).toEqual([]);
+      const editor = await editorOf(c);
+      expect(await ids(editor)).toEqual([mine]);
+      expect(await ids(editor, all)).toEqual([mine]);
+      const stranger = (await company()).token;
+      expect(await ids(stranger)).toEqual([]);
+      expect(await ids(stranger, all)).toEqual([]);
       await get(await customerOf(c), path, 403);
-      await get(c.token, '/attachments/leg-pictures', 400);
       await post(c.token, `/shipments/${other}/archive`, {}, 200);
       expect(await ids(c.token)).toEqual([mine]);
+    });
+
+    it('gives a person a picture of their own, seen on the shipments they work on', async () => {
+      const c = await company();
+      const editor = await editorOf(c);
+      const face = { contentType: 'image/jpeg', size: 500 };
+      const seen = async () =>
+        (await get(c.token, `/shipments/${c.shipment.id}`)).assignees[0].avatarUrl;
+      expect(await get(editor, '/profile')).toEqual({ avatarUrl: null });
+      expect(await seen()).toBeNull();
+
+      const { uploadId } = await post(editor, '/profile/avatar', face);
+      expect((await post(editor, '/profile/avatar/complete', { uploadId }, 409)).code).toBe(
+        'UPLOAD_INCOMPLETE',
+      );
+      storage.put(500);
+      const first = storage.lastKey;
+      // Another person cannot take the upload as theirs.
+      await post(c.token, '/profile/avatar/complete', { uploadId }, 409);
+      const { avatarUrl } = await post(editor, '/profile/avatar/complete', { uploadId }, 200);
+      expect(avatarUrl).toContain(first);
+      expect(await get(editor, '/profile')).toEqual({ avatarUrl });
+      expect(await seen()).toBe(avatarUrl);
+      expect(await get(c.token, '/profile')).toEqual({ avatarUrl: null });
+      await post(editor, '/profile/avatar/complete', { uploadId }, 200);
+      expect(storage.objects.has(first)).toBe(true);
+
+      const again = await post(editor, '/profile/avatar', face);
+      storage.put(500);
+      const second = storage.lastKey;
+      await post(editor, '/profile/avatar/complete', { uploadId: again.uploadId }, 200);
+      expect(storage.objects.has(first)).toBe(false);
+
+      await del(editor, '/profile/avatar');
+      expect(storage.objects.has(second)).toBe(false);
+      expect(await seen()).toBeNull();
+      await del(editor, '/profile/avatar');
+
+      await post(editor, '/profile/avatar', { ...face, contentType: 'image/svg+xml' }, 400);
+      await post(editor, '/profile/avatar', { ...face, size: 2 * 1024 * 1024 }, 400);
+      await http().get('/profile').expect(401);
     });
 
     it('shows a customer only the files shared with them', async () => {

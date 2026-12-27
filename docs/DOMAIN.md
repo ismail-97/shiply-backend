@@ -83,10 +83,11 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Shipments**: the export also gives pieces, weight and charges. The flight must already exist. A customer's existing shipment on it gets only the files and chat.
 
 ## Attachments, chat and live updates (phase 6)
-- **Attachments**: JPG, PNG, WebP or PDF up to 10 MB, 50 per record, on a shipment, ticket, traveler or payment. Removing one deletes it for good, in storage and in the database. Turning a picture uploads a turned copy (made in the browser) and deletes the old one. A file is listed only after storage confirms its size.
+- **Attachments**: JPG, PNG, WebP or PDF up to 10 MB, 50 per record, on a shipment, ticket, traveler or payment. Removing one deletes it for good, in storage and in the database. Turning or cropping a picture uploads an edited copy (made in the browser) and deletes the old one. A file is listed only after storage confirms its size.
 - **Who**: shipment and ticket files are for owner, admin and editor (a booking PDF may show the fare); traveler files (passports) and payment slips are owner and admin only.
 - **Customer**: sees only shipment files marked shared, hidden by default.
-- **Sharing pictures**: staff send a shipment's pictures through the device's own share menu (WhatsApp and others). A ticket leg offers those of all its shipments, grouped by customer, from `GET /attachments/leg-pictures`.
+- **Profile pictures**: each person sets their own (`/profile/avatar`), one per account for every company, stored under `users/<user id>/`. The team sees it in a shipment's assignee circles.
+- **Sharing pictures**: staff send a shipment's pictures through the device's own share menu (WhatsApp and others). A ticket leg offers those of all its shipments, and the shipments page those of the filtered ones, grouped by shipment, from `GET /attachments/shipment-pictures` (same filters as `GET /shipments`).
 - **Chat**: staff only, one per shipment and one per ticket, messages are never edited or deleted. Unread counts and "seen by" come from `chat_reads`.
 - **Live**: new messages, typing, read receipts and shipment changes. A shipment's messages, typing and receipts reach only those who may open it; `shipment:changed` carries only an id and goes to the whole team. Events go through Redis pub/sub so several instances work. A socket lasts as long as its access token and drops when its session is revoked. Customers get none.
 - **Production**: set the `S3_*` variables, allow the frontend origin to `GET` and `PUT` in the bucket's CORS rules, and set the frontend's `NEXT_PUBLIC_SOCKET_URL` to the backend's public URL.

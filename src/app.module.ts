@@ -16,6 +16,7 @@ import { DatabaseModule } from './database/database.module.js';
 import { HealthModule } from './modules/health/health.module.js';
 import { MaintenanceModule } from './modules/maintenance/maintenance.module.js';
 import { MailModule } from './modules/mail/mail.module.js';
+import { ProfileModule } from './modules/profile/profile.module.js';
 import { SettingsModule } from './modules/settings/settings.module.js';
 import { AttachmentsModule } from './modules/attachments/attachments.module.js';
 import { CostsModule } from './modules/costs/costs.module.js';
@@ -103,6 +104,7 @@ function bodyEmail(req: Record<string, any>): string | null {
     PaymentsModule,
     PortalModule,
     SettingsModule,
+    ProfileModule,
     AttachmentsModule,
     ChatModule,
     ImportsModule,

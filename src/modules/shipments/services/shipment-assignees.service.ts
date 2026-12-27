@@ -8,8 +8,9 @@ import { ApiError } from '../../../common/api-error.js';
 import { paginate, searchWhere, type Paginated } from '../../../common/pagination/index.js';
 import { Membership, Shipment, ShipmentAssignee, User } from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
+import { StorageService } from '../../storage/storage.service.js';
 import type { AssigneeOptionsQuery } from '../schemas/shipments.schemas.js';
-import type { AssigneeView } from '../types/shipments.types.js';
+import type { AssigneeView, ShipmentAssigneeView } from '../types/shipments.types.js';
 
 /** Who works on each shipment, which also decides which editors can open it. */
 @Injectable()
@@ -17,6 +18,7 @@ export class ShipmentAssigneesService {
   constructor(
     private readonly db: TenantDb,
     private readonly audit: AuditService,
+    private readonly storage: StorageService,
     @InjectModel(ShipmentAssignee) private readonly assignees: typeof ShipmentAssignee,
     @InjectModel(Membership) private readonly memberships: typeof Membership,
   ) {}
@@ -41,20 +43,26 @@ export class ShipmentAssigneesService {
     });
   }
 
-  async ofShipments(ids: string[], tx: Transaction): Promise<Map<string, AssigneeView[]>> {
+  async ofShipments(ids: string[], tx: Transaction): Promise<Map<string, ShipmentAssigneeView[]>> {
     const rows = await this.assignees.findAll({
       where: { shipmentId: ids },
-      include: [{ model: User, attributes: ['id', 'fullName'] }],
+      include: [{ model: User, attributes: ['id', 'fullName', 'avatarKey'] }],
       order: [
         [Sequelize.col('user.full_name'), 'ASC'],
         ['userId', 'ASC'],
       ],
       transaction: tx,
     });
-    const byShipment = new Map<string, AssigneeView[]>();
+    // The same few people are on many shipments.
+    const keys = [...new Set(rows.flatMap((r) => r.user.avatarKey ?? []))];
+    const urls = new Map(
+      await Promise.all(keys.map(async (k) => [k, await this.storage.steadyUrl(k)] as const)),
+    );
+    const byShipment = new Map<string, ShipmentAssigneeView[]>();
     for (const r of rows) {
       const list = byShipment.get(r.shipmentId) ?? [];
-      list.push({ id: r.userId, name: r.user.fullName });
+      const { fullName: name, avatarKey } = r.user;
+      list.push({ id: r.userId, name, avatarUrl: avatarKey && urls.get(avatarKey)! });
       byShipment.set(r.shipmentId, list);
     }
     return byShipment;

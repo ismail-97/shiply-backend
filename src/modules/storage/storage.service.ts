@@ -15,6 +15,7 @@ import type { Env } from '../../config/env.js';
 
 const UPLOAD_SECONDS = 300;
 const DOWNLOAD_SECONDS = 60;
+const HOUR_MS = 3_600_000;
 
 /** The private bucket. Bytes go straight between the browser and storage on short-lived URLs. */
 @Injectable()
@@ -80,6 +81,17 @@ export class StorageService implements OnModuleInit {
     return this.signedGet(key, fileName, 'attachment', DOWNLOAD_SECONDS);
   }
 
+  /**
+   * For small pictures shown again and again: the same link for a whole hour, so the browser keeps
+   * its copy, and good for at least one more.
+   */
+  steadyUrl(key: string): Promise<string> {
+    return getSignedUrl(this.client, new GetObjectCommand({ Bucket: this.bucket, Key: key }), {
+      expiresIn: 7200,
+      signingDate: new Date(Math.floor(Date.now() / HOUR_MS) * HOUR_MS),
+    });
+  }
+
   private signedGet(
     key: string,
     fileName: string,
@@ -111,6 +123,15 @@ export class StorageService implements OnModuleInit {
   /** Deletes the object for good. One that is already gone counts as deleted. */
   async delete(key: string): Promise<void> {
     await this.client.send(new DeleteObjectCommand({ Bucket: this.bucket, Key: key }));
+  }
+
+  /** For a file nothing points at any more: the caller's change stands even if this fails. */
+  async discard(key: string): Promise<void> {
+    try {
+      await this.delete(key);
+    } catch (err) {
+      this.logger.error(`stored file ${key} was replaced but not deleted: ${String(err)}`);
+    }
   }
 
   private async ensureBucket(): Promise<void> {

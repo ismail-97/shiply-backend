@@ -26,4 +26,8 @@ export class User extends Model {
 
   @Column({ field: 'password_changed_at', type: DataType.DATE })
   passwordChangedAt: Date | null;
+
+  /** Where their picture is stored; null without one. */
+  @Column({ field: 'avatar_key', type: DataType.TEXT })
+  avatarKey: string | null;
 }

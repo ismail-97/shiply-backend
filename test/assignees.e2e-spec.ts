@@ -152,8 +152,8 @@ describe('shipment assignees (e2e)', () => {
     expect(c.shipment.assignees).toEqual([]);
 
     const both = [
-      { id: adam.id, name: 'Adam' },
-      { id: zoe.id, name: 'Zoe' },
+      { id: adam.id, name: 'Adam', avatarUrl: null },
+      { id: zoe.id, name: 'Zoe', avatarUrl: null },
     ];
     expect((await assign(c, zoe.id, adam.id, zoe.id)).assignees).toEqual(both);
     const path = `/shipments/${c.shipment.id}`;
@@ -220,12 +220,12 @@ describe('shipment assignees (e2e)', () => {
       ticketLegId: c.legId,
     });
     const mine = await post(editor.token, '/shipments', await body());
-    expect(mine.assignees).toEqual([{ id: editor.id, name: 'Editor' }]);
+    expect(mine.assignees).toEqual([{ id: editor.id, name: 'Editor', avatarUrl: null }]);
     // Numbering and the leg's load still count the shipments this editor cannot see.
     expect(mine.number).toBe(2);
     expect(mine.leg.loadKg).toBe(5);
     const given = await post(c.token, '/shipments', { ...(await body()), assigneeIds: [c.id] });
-    expect(given.assignees).toEqual([{ id: c.id, name: 'Owner' }]);
+    expect(given.assignees).toEqual([{ id: c.id, name: 'Owner', avatarUrl: null }]);
     expect(ids(await get(editor.token, '/shipments'))).toEqual([mine.id]);
   });
 
@@ -276,7 +276,7 @@ describe('shipment assignees (e2e)', () => {
     await post(editor.token, `/attachments/${fileId}/complete`, {}, 404);
     await patch(editor.token, `/attachments/${fileId}`, { pieces: 3 }, 404);
     const turned = { contentType: 'image/jpeg', size: 10 };
-    await post(editor.token, `/attachments/${fileId}/rotation`, turned, 404);
+    await post(editor.token, `/attachments/${fileId}/replacement`, turned, 404);
     await http().delete(`/attachments/${fileId}`).set(as(editor.token)).expect(404);
     expect((await get(editor.token, '/shipments')).meta.total).toBe(0);
     expect(await get(editor.token, unread)).toEqual({});
@@ -384,7 +384,7 @@ describe('shipment assignees (e2e)', () => {
     await migration.down({ sequelize: owner });
     await migration.up({ sequelize: owner });
     const of = async (id: string) => (await get(c.token, `/shipments/${id}`)).assignees;
-    expect(await of(kept)).toEqual([{ id: editor.id, name: 'Editor' }]);
+    expect(await of(kept)).toMatchObject([{ id: editor.id, name: 'Editor' }]);
     expect(await of(orphan)).toEqual([]);
     const forced = await owner.query<{ relname: string }>(
       `SELECT relname FROM pg_class

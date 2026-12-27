@@ -54,5 +54,6 @@ import { ShipmentsService } from './services/shipments.service.js';
     LegLoadService,
     LegLimitService,
   ],
+  exports: [ShipmentsService],
 })
 export class ShipmentsModule {}

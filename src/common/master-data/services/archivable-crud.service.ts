@@ -133,17 +133,25 @@ export abstract class ArchivableCrudService<
     return Promise.resolve();
   }
 
+  /** Everything that decides which rows a list holds: company, access, archive, search and filters. */
+  protected async listWhere(
+    actor: Principal,
+    query: ArchivableListQuery,
+    tx: Transaction,
+  ): Promise<WhereOptions[]> {
+    const filters: WhereOptions[] = [{ tenantId: actor.tenantId }, this.visibleTo(actor)];
+    if (query.archived === 'active') filters.push({ archivedAt: null });
+    if (query.archived === 'archived') filters.push({ archivedAt: { [Op.ne]: null } });
+    const search = this.searchFilter(query.q);
+    if (search) filters.push(search);
+    filters.push(...(await this.listFilters(query, tx)));
+    return filters;
+  }
+
   list(actor: Principal, query: ArchivableListQuery): Promise<Paginated<V>> {
     return this.db.run(this.scope(actor), async (tx) => {
-      const filters: WhereOptions[] = [{ tenantId: actor.tenantId }, this.visibleTo(actor)];
-      if (query.archived === 'active') filters.push({ archivedAt: null });
-      if (query.archived === 'archived') filters.push({ archivedAt: { [Op.ne]: null } });
-      const search = this.searchFilter(query.q);
-      if (search) filters.push(search);
-      filters.push(...(await this.listFilters(query, tx)));
-
       const page = await paginate(this.model, query, {
-        where: { [Op.and]: filters },
+        where: { [Op.and]: await this.listWhere(actor, query, tx) },
         include: this.listInclude(),
         sortMap: this.config.sortMap,
         fallbackOrder: this.config.fallbackOrder ?? [['name', 'ASC']],

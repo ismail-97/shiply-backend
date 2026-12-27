@@ -1,11 +1,19 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
-import { Op, QueryTypes, type Includeable, type Transaction, type WhereOptions } from 'sequelize';
+import {
+  Op,
+  QueryTypes,
+  literal,
+  type Includeable,
+  type Transaction,
+  type WhereOptions,
+} from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import { AuditService } from '../../audit/audit.service.js';
 import type { Principal } from '../../auth/auth.types.js';
 import { ApiError } from '../../../common/api-error.js';
 import type { ClientMeta } from '../../../common/client-meta.js';
+import { paginate, type Paginated } from '../../../common/pagination/index.js';
 import {
   ArchivableCrudService,
   type ArchivableListQuery,
@@ -21,10 +29,12 @@ import {
   Customer,
   CustomerAddress,
   CustomerPhone,
+  Flight,
   Invoice,
   Shipment,
   ShipmentItem,
   ShipmentStatusHistory,
+  TicketLeg,
   User,
   type ShipmentStatus,
 } from '../../../database/models/index.js';
@@ -40,6 +50,10 @@ import type { ShipmentView, StatusChangeView } from '../types/shipments.types.js
 import { shipmentFilters } from '../utils/shipment-filters.js';
 import { ShipmentAssigneesService } from './shipment-assignees.service.js';
 import { ShipmentLegsService } from './shipment-legs.service.js';
+
+/** Row-level security keeps it to the caller's company. */
+const HAS_PICTURES = `(SELECT shipment_id FROM attachments WHERE shipment_id IS NOT NULL
+  AND content_type LIKE 'image/%' AND uploaded_at IS NOT NULL AND archived_at IS NULL)`;
 
 const MAX_NUMBER_QUERY = 2_147_483_647;
 
@@ -150,6 +164,31 @@ export class ShipmentsService extends ArchivableCrudService<
         meta,
       });
     return from === status ? view : this.announce(actor, view);
+  }
+
+  /** The same shipments as `list`, only those with pictures, with their customer and flight. */
+  async withPictures(
+    actor: Principal,
+    query: ListShipmentsQuery,
+    tx: Transaction,
+  ): Promise<Paginated<Shipment>> {
+    const where = await this.listWhere(actor, query, tx);
+    return paginate(this.model, query, {
+      where: { [Op.and]: [...where, { id: { [Op.in]: literal(HAS_PICTURES) } }] },
+      attributes: ['id', 'createdAt'],
+      include: [
+        { model: Customer, attributes: ['name'], required: true },
+        {
+          model: TicketLeg,
+          attributes: ['id'],
+          required: true,
+          include: [{ model: Flight, attributes: ['flightNumber', 'departsAt'], required: true }],
+        },
+      ],
+      sortMap: this.config.sortMap,
+      fallbackOrder: this.config.fallbackOrder,
+      transaction: tx,
+    });
   }
 
   /** Tells open screens to reload this shipment; the event carries nothing but its id. */

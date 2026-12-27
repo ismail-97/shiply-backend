@@ -20,18 +20,20 @@ import { idParamSchema } from '../../../common/master-data/schemas/master.schema
 import { AccessPolicy } from '../../../common/permissions/policies/access.policy.js';
 import {
   createAttachmentSchema,
-  finishRotationSchema,
-  legPicturesQuerySchema,
+  finishReplacementSchema,
   listAttachmentsQuerySchema,
-  startRotationSchema,
+  startReplacementSchema,
   updateAttachmentSchema,
   type CreateAttachmentDto,
-  type FinishRotationDto,
-  type LegPicturesQuery,
+  type FinishReplacementDto,
   type ListAttachmentsQuery,
-  type StartRotationDto,
+  type StartReplacementDto,
   type UpdateAttachmentDto,
 } from '../schemas/attachments.schemas.js';
+import {
+  listShipmentsQuerySchema,
+  type ListShipmentsQuery,
+} from '../../shipments/schemas/shipments.schemas.js';
 import { AttachmentsService } from '../services/attachments.service.js';
 
 /** `operate` lets staff in; the service narrows further by what the file is attached to. */
@@ -49,12 +51,12 @@ export class AttachmentsController {
   }
 
   @Can(AccessPolicy, 'operate')
-  @Get('leg-pictures')
-  legPictures(
+  @Get('shipment-pictures')
+  shipmentPictures(
     @CurrentUser() user: Principal,
-    @Query({ schema: legPicturesQuerySchema }) query: LegPicturesQuery,
+    @Query({ schema: listShipmentsQuerySchema }) query: ListShipmentsQuery,
   ) {
-    return this.service.legPictures(user, query);
+    return this.service.shipmentPictures(user, query);
   }
 
   @Can(AccessPolicy, 'operate')
@@ -99,25 +101,25 @@ export class AttachmentsController {
   }
 
   @Can(AccessPolicy, 'operate')
-  @Post(':id/rotation')
-  startRotation(
+  @Post(':id/replacement')
+  startReplacement(
     @CurrentUser() user: Principal,
     @Param('id', { schema: idParamSchema }) id: string,
-    @Body({ schema: startRotationSchema }) dto: StartRotationDto,
+    @Body({ schema: startReplacementSchema }) dto: StartReplacementDto,
   ) {
-    return this.service.startRotation(user, id, dto);
+    return this.service.startReplacement(user, id, dto);
   }
 
   @Can(AccessPolicy, 'operate')
-  @Post(':id/rotation/complete')
+  @Post(':id/replacement/complete')
   @HttpCode(200)
-  finishRotation(
+  finishReplacement(
     @CurrentUser() user: Principal,
     @Param('id', { schema: idParamSchema }) id: string,
-    @Body({ schema: finishRotationSchema }) dto: FinishRotationDto,
+    @Body({ schema: finishReplacementSchema }) dto: FinishReplacementDto,
     @Req() req: Request,
   ) {
-    return this.service.finishRotation(user, id, dto, clientMeta(req));
+    return this.service.finishReplacement(user, id, dto, clientMeta(req));
   }
 
   @Can(AccessPolicy, 'operate')

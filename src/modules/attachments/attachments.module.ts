@@ -8,12 +8,16 @@ import {
   Traveler,
   User,
 } from '../../database/models/index.js';
+import { ShipmentsModule } from '../shipments/shipments.module.js';
 import { AttachmentsController } from './controllers/attachments.controller.js';
 import { PortalFilesController } from './controllers/portal-files.controller.js';
 import { AttachmentsService } from './services/attachments.service.js';
 
 @Module({
-  imports: [SequelizeModule.forFeature([Attachment, Shipment, Ticket, Traveler, Payment, User])],
+  imports: [
+    ShipmentsModule,
+    SequelizeModule.forFeature([Attachment, Shipment, Ticket, Traveler, Payment, User]),
+  ],
   controllers: [AttachmentsController, PortalFilesController],
   providers: [AttachmentsService],
 })

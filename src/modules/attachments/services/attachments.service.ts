@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { HttpStatus, Injectable, Logger } from '@nestjs/common';
+import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
 import { Op, type ModelStatic, type Transaction } from 'sequelize';
 import { AuditService } from '../../audit/audit.service.js';
@@ -9,10 +9,10 @@ import type { ClientMeta } from '../../../common/client-meta.js';
 import { paginate, type Paginated } from '../../../common/pagination/index.js';
 import type { Ability } from '../../../common/permissions/types/ability.types.js';
 import { visibleShipments } from '../../../common/permissions/utils/visible-shipments.js';
+import { formatLocalTime } from '../../../common/travel/local-time.js';
 import { roleAllows } from '../../../common/permissions/utils/role-allows.js';
 import {
   Attachment,
-  Customer,
   Payment,
   Shipment,
   Ticket,
@@ -21,17 +21,22 @@ import {
   type AttachmentTarget,
 } from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
+import type { ListShipmentsQuery } from '../../shipments/schemas/shipments.schemas.js';
+import { ShipmentsService } from '../../shipments/services/shipments.service.js';
 import { StorageService } from '../../storage/storage.service.js';
 import type {
   CreateAttachmentDto,
-  FinishRotationDto,
-  LegPicturesQuery,
-  StartRotationDto,
+  FinishReplacementDto,
+  StartReplacementDto,
   UpdateAttachmentDto,
   ListAttachmentsQuery,
   PortalFilesQuery,
 } from '../schemas/attachments.schemas.js';
-import type { AttachmentView, LegPictureView, PortalFileView } from '../types/attachments.types.js';
+import type {
+  AttachmentView,
+  PortalFileView,
+  ShipmentPicturesView,
+} from '../types/attachments.types.js';
 import { nameForType } from '../utils/name-for-type.js';
 
 const MAX_PER_TARGET = 50;
@@ -49,12 +54,11 @@ const TARGETS: Record<AttachmentTarget, { ability: Ability; notFound: ErrorCode 
 
 @Injectable()
 export class AttachmentsService {
-  private readonly logger = new Logger(AttachmentsService.name);
-
   constructor(
     private readonly db: TenantDb,
     private readonly audit: AuditService,
     private readonly storage: StorageService,
+    private readonly shipmentLists: ShipmentsService,
     @InjectModel(Attachment) private readonly attachments: typeof Attachment,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
     @InjectModel(Ticket) private readonly tickets: typeof Ticket,
@@ -82,39 +86,38 @@ export class AttachmentsService {
     });
   }
 
-  /** The pictures of every shipment on a ticket leg that the caller may open, shipment by shipment. */
-  legPictures(actor: Principal, query: LegPicturesQuery): Promise<Paginated<LegPictureView>> {
-    const { tenantId } = actor;
+  /** The pictures of every shipment the filters match, for sharing them; a page counts shipments. */
+  shipmentPictures(
+    actor: Principal,
+    query: ListShipmentsQuery,
+  ): Promise<Paginated<ShipmentPicturesView>> {
     return this.run(actor, async (tx) => {
-      // One live shipment per customer per leg, so these are few.
-      const shipments = await this.shipments.findAll({
+      const page = await this.shipmentLists.withPictures(actor, query, tx);
+      // A record holds at most MAX_PER_TARGET files, so a page of shipments bounds these.
+      const rows = await this.attachments.findAll({
         where: {
-          [Op.and]: [
-            { ticketLegId: query.ticketLegId, tenantId, archivedAt: null },
-            visibleShipments(actor),
-          ],
-        },
-        attributes: ['id'],
-        include: [{ model: Customer, attributes: ['name'] }],
-        transaction: tx,
-      });
-      const nameOf = new Map(shipments.map((s) => [s.id, s.customer.name]));
-      const page = await paginate(this.attachments, query, {
-        where: {
-          tenantId,
-          shipmentId: [...nameOf.keys()],
+          tenantId: actor.tenantId,
+          shipmentId: page.items.map((s) => s.id),
           contentType: { [Op.startsWith]: 'image/' },
           uploadedAt: { [Op.ne]: null },
           archivedAt: null,
         },
-        fallbackOrder: [
-          ['shipmentId', 'ASC'],
+        order: [
           ['createdAt', 'ASC'],
+          ['id', 'ASC'],
         ],
         transaction: tx,
       });
-      const views = await this.toViews(page.items, tx);
-      const items = views.map((v) => ({ ...v, customerName: nameOf.get(v.targetId)! }));
+      const pictures = new Map<string, AttachmentView[]>();
+      for (const view of await this.toViews(rows, tx))
+        pictures.set(view.targetId, [...(pictures.get(view.targetId) ?? []), view]);
+      const items = page.items.map((s) => ({
+        shipmentId: s.id,
+        customerName: s.customer.name,
+        flightNumber: s.leg.flight.flightNumber,
+        departsAt: formatLocalTime(s.leg.flight.departsAt),
+        pictures: pictures.get(s.id) ?? [],
+      }));
       return { items, meta: page.meta };
     });
   }
@@ -206,27 +209,27 @@ export class AttachmentsService {
     return view;
   }
 
-  /** Hands out an upload URL for a turned copy; the picture changes once `finishRotation` sees it. */
-  async startRotation(
+  /** Hands out an upload URL for an edited copy; the picture changes once `finishReplacement` sees it. */
+  async startReplacement(
     actor: Principal,
     id: string,
-    dto: StartRotationDto,
+    dto: StartReplacementDto,
   ): Promise<{ uploadId: string; uploadUrl: string }> {
     const row = await this.run(actor, (tx) => this.mustFindImage(actor, id, tx));
     const uploadId = randomUUID();
-    const key = this.rotationKey(row, uploadId);
+    const key = this.replacementKey(row, uploadId);
     return { uploadId, uploadUrl: await this.storage.uploadUrl(key, dto.contentType, dto.size) };
   }
 
-  /** Puts the turned copy in place of the picture, then deletes the old one from storage. */
-  async finishRotation(
+  /** Puts the edited copy in place of the picture, then deletes the old one from storage. */
+  async finishReplacement(
     actor: Principal,
     id: string,
-    { uploadId, contentType }: FinishRotationDto,
+    { uploadId, contentType }: FinishReplacementDto,
     meta: ClientMeta,
   ): Promise<AttachmentView> {
     const seen = await this.run(actor, (tx) => this.mustFindImage(actor, id, tx));
-    const storageKey = this.rotationKey(seen, uploadId);
+    const storageKey = this.replacementKey(seen, uploadId);
     const size = await this.storage.sizeOf(storageKey);
     if (!size) throw new ApiError(HttpStatus.CONFLICT, 'UPLOAD_INCOMPLETE');
     const { row, old, view } = await this.run(actor, async (tx) => {
@@ -238,8 +241,8 @@ export class AttachmentsService {
     });
     // The same request sent twice finds its own copy already in place.
     if (old === storageKey) return view;
-    await this.discard(old);
-    await this.record(actor, 'attachment.rotated', row, meta);
+    await this.storage.discard(old);
+    await this.record(actor, 'attachment.edited', row, meta);
     return view;
   }
 
@@ -252,8 +255,8 @@ export class AttachmentsService {
       await found.destroy({ transaction: tx });
       return found;
     });
-    // Someone turned the picture in the meantime.
-    if (row.storageKey !== seen.storageKey) await this.discard(row.storageKey);
+    // Someone edited the picture in the meantime.
+    if (row.storageKey !== seen.storageKey) await this.storage.discard(row.storageKey);
     await this.record(actor, 'attachment.deleted', row, meta);
   }
 
@@ -378,18 +381,9 @@ export class AttachmentsService {
   }
 
   /** Holds the attachment's id, so an upload for one picture can never be put on another. */
-  private rotationKey(row: Attachment, uploadId: string): string {
+  private replacementKey(row: Attachment, uploadId: string): string {
     const targetId = row.shipmentId ?? row.ticketId ?? row.travelerId ?? row.paymentId;
     return `${row.tenantId}/${row.targetType}/${targetId}/${row.id}/${uploadId}`;
-  }
-
-  /** For a file nothing points at any more: the caller's change stands even if this fails. */
-  private async discard(key: string): Promise<void> {
-    try {
-      await this.storage.delete(key);
-    } catch (err) {
-      this.logger.error(`stored file ${key} was replaced but not deleted: ${String(err)}`);
-    }
   }
 
   private assertAllowed(actor: Principal, type: AttachmentTarget): void {
