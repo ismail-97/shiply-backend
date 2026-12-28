@@ -49,6 +49,7 @@ import type {
 import type { ShipmentView, StatusChangeView } from '../types/shipments.types.js';
 import { shipmentFilters } from '../utils/shipment-filters.js';
 import { ShipmentAssigneesService } from './shipment-assignees.service.js';
+import { ShipmentGoodsService } from './shipment-goods.service.js';
 import { ShipmentLegsService } from './shipment-legs.service.js';
 
 /** Row-level security keeps it to the caller's company. */
@@ -78,6 +79,7 @@ export class ShipmentsService extends ArchivableCrudService<
     private readonly sequelize: Sequelize,
     private readonly legs: ShipmentLegsService,
     private readonly assignees: ShipmentAssigneesService,
+    private readonly goods: ShipmentGoodsService,
     private readonly legLimit: LegLimitService,
     private readonly quotes: QuoteService,
     private readonly bus: RealtimeBus,
@@ -166,6 +168,13 @@ export class ShipmentsService extends ArchivableCrudService<
     return from === status ? view : this.announce(actor, view);
   }
 
+  /** What a new shipment of this customer would be priced in. */
+  priceCurrency(actor: Principal, customerId: string | undefined) {
+    return this.db.run(this.scope(actor), (tx) =>
+      this.quotes.currencyFor({ tenantId: actor.tenantId, customerId }, tx),
+    );
+  }
+
   /** The same shipments as `list`, only those with pictures, with their customer and flight. */
   async withPictures(
     actor: Principal,
@@ -240,12 +249,20 @@ export class ShipmentsService extends ArchivableCrudService<
     if (!row?.archivedAt && (newCustomer || legId !== row?.ticketLegId))
       await this.legLimit.assertCustomerFree(legId, customerId, row?.id ?? null, tx);
 
-    if (row && (dto.items || newCustomer)) await this.assertUnlocked(actor, row.id, tx);
+    if (row && (dto.items || dto.goods || newCustomer))
+      await this.assertUnlocked(actor, row.id, tx);
 
     const extra: Record<string, unknown> = {
       ...(await this.addressCopy(customerId, dto.addressId, newCustomer, tx)),
       ...(await this.phoneCopy(customerId, dto.phoneId, newCustomer, tx)),
     };
+    if (dto.goods) {
+      const currency = dto.goods.lines.length ? dto.goods.currency : null;
+      const byHand = row?.manualPricing?.currency;
+      if (currency && byHand && currency !== byHand)
+        throw new ApiError(HttpStatus.CONFLICT, 'GOODS_CURRENCY_MISMATCH');
+      extra.goodsCurrency = currency;
+    }
     if (!row) {
       extra.number = await this.nextNumber(tenantId, tx);
       extra.createdBy = actor.userId;
@@ -260,6 +277,7 @@ export class ShipmentsService extends ArchivableCrudService<
     actor: Principal,
   ): Promise<void> {
     if (dto.items) await this.replaceItems(row, dto.items, tx);
+    if (dto.goods) await this.goods.replace(actor, row, dto.goods.lines, tx);
     if (dto.assigneeIds) await this.assignees.replace(actor, row, dto.assigneeIds, tx);
   }
 
@@ -299,7 +317,7 @@ export class ShipmentsService extends ArchivableCrudService<
 
   protected async toViews(rows: Shipment[], tx: Transaction): Promise<ShipmentView[]> {
     if (rows.length === 0) return [];
-    const [customers, items, legs, invoices, assignees] = await Promise.all([
+    const [customers, items, legs, invoices, assignees, goods] = await Promise.all([
       this.customers.findAll({
         where: { id: rows.map((r) => r.customerId) },
         attributes: ['id', 'name'],
@@ -324,12 +342,17 @@ export class ShipmentsService extends ArchivableCrudService<
         rows.map((r) => r.id),
         tx,
       ),
+      this.goods.ofShipments(
+        rows.map((r) => r.id),
+        tx,
+      ),
     ]);
     const locked = new Set(invoices.map((i) => i.shipmentId));
     const nameOf = new Map(customers.map((c) => [c.id, c.name]));
 
     return rows.map((r) => {
       const own = items.filter((i) => i.shipmentId === r.id);
+      const ownGoods = goods.get(r.id) ?? [];
       return {
         id: r.id,
         number: r.number,
@@ -355,7 +378,9 @@ export class ShipmentsService extends ArchivableCrudService<
           quantity: i.quantity,
           weightKg: Number(i.weightKg),
         })),
-        weightKg: sumKg(own.map((i) => i.weightKg)),
+        goods: ownGoods,
+        goodsCurrency: r.goodsCurrency ?? null,
+        weightKg: sumKg([...own, ...ownGoods].map((i) => i.weightKg ?? 0)),
         createdAt: r.createdAt,
         archivedAt: r.archivedAt,
       };

@@ -1,12 +1,15 @@
 import type { PaymentStatus, PriceUnit } from '../../database/models/index.js';
 
 export interface QuoteLine {
-  /** Null on a frozen invoice, which is a copy and references nothing. */
+  /** `goods` were bought to be resold: `categoryName` is the product, priced per piece. */
+  kind: 'item' | 'goods';
+  /** Null for goods, and on a frozen invoice, which is a copy and references nothing. */
   categoryId: string | null;
   categoryName: string;
   description: string | null;
   quantity: number;
-  weightKg: number;
+  /** Null for goods nobody weighed. */
+  weightKg: number | null;
   unit: PriceUnit | null;
   unitAmount: number | null;
   /** Null when no price applies; such a shipment cannot take a payment. */

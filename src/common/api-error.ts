@@ -23,6 +23,7 @@ export type ErrorCode =
   | 'CANNOT_MODIFY_MEMBER'
   | 'CANNOT_GRANT_ROLE'
   | 'CATEGORY_NOT_FOUND'
+  | 'PRODUCT_NOT_FOUND'
   | 'AIRLINE_NOT_FOUND'
   | 'BAGGAGE_TYPE_NOT_FOUND'
   | 'CUSTOMER_NOT_FOUND'
@@ -79,6 +80,9 @@ export type ErrorCode =
   /** Items, weights, customer and price are fixed once a payment exists. */
   | 'SHIPMENT_PRICE_LOCKED'
   | 'SHIPMENT_HAS_PAYMENTS'
+  | 'GOODS_NOT_FOUND'
+  /** A shipment has one currency: that of its goods and of the prices entered by hand. */
+  | 'GOODS_CURRENCY_MISMATCH'
   /** A conversion was needed and no rate was confirmed for it. */
   | 'RATE_REQUIRED'
   | 'OVERPAYMENT'

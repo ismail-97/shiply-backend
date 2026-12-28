@@ -12,6 +12,7 @@ import { Payment } from './payment.model.js';
 import { ExchangeRate } from './exchange-rate.model.js';
 import { Shipment } from './shipment.model.js';
 import { ShipmentAssignee } from './shipment-assignee.model.js';
+import { ShipmentGoods } from './shipment-goods.model.js';
 import { ShipmentItem } from './shipment-item.model.js';
 import { ShipmentStatusHistory } from './shipment-status-history.model.js';
 import { Flight } from './flight.model.js';
@@ -22,6 +23,7 @@ import { Airline } from './airline.model.js';
 import { FlightTemplate } from './flight-template.model.js';
 import { BaggageType } from './baggage-type.model.js';
 import { Category } from './category.model.js';
+import { Product } from './product.model.js';
 import { Country } from './country.model.js';
 import { Customer } from './customer.model.js';
 import { CustomerAddress } from './customer-address.model.js';
@@ -56,6 +58,7 @@ export {
   ExchangeRate,
   Shipment,
   ShipmentAssignee,
+  ShipmentGoods,
   ShipmentItem,
   ShipmentStatusHistory,
   Flight,
@@ -66,6 +69,7 @@ export {
   Airline,
   BaggageType,
   Category,
+  Product,
   Country,
   Customer,
   CustomerAddress,
@@ -97,6 +101,7 @@ export const MODELS = [
   ExchangeRate,
   Shipment,
   ShipmentAssignee,
+  ShipmentGoods,
   ShipmentItem,
   ShipmentStatusHistory,
   Flight,
@@ -107,6 +112,7 @@ export const MODELS = [
   Airline,
   BaggageType,
   Category,
+  Product,
   Country,
   Customer,
   CustomerAddress,

@@ -15,7 +15,7 @@ export class InvoiceLine extends Model {
   invoiceId: string;
 
   @Column(DataType.TEXT)
-  kind: 'item' | 'adjustment';
+  kind: 'item' | 'goods' | 'adjustment';
 
   @Column(DataType.TEXT)
   label: string;

@@ -29,6 +29,7 @@ import { RealtimeModule } from './modules/realtime/realtime.module.js';
 import { StorageModule } from './modules/storage/storage.module.js';
 import { AirlinesModule } from './modules/airlines/airlines.module.js';
 import { BaggageTypesModule } from './modules/baggage-types/baggage-types.module.js';
+import { ProductsModule } from './modules/products/products.module.js';
 import { CategoriesModule } from './modules/categories/categories.module.js';
 import { CountriesModule } from './modules/countries/countries.module.js';
 import { CustomersModule } from './modules/customers/customers.module.js';
@@ -93,6 +94,7 @@ function bodyEmail(req: Record<string, any>): string | null {
     AirlinesModule,
     BaggageTypesModule,
     CategoriesModule,
+    ProductsModule,
     CountriesModule,
     CustomersModule,
     TravelersModule,

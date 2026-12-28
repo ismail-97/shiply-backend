@@ -1,4 +1,15 @@
-import { Body, Controller, Get, HttpCode, Param, Patch, Post, Query, Req } from '@nestjs/common';
+import {
+  Body,
+  Controller,
+  Get,
+  HttpCode,
+  Param,
+  Patch,
+  Post,
+  Put,
+  Query,
+  Req,
+} from '@nestjs/common';
 import { CurrentUser } from '@nestjs/authentication';
 import { Can } from '@nestjs/authorization';
 import type { Request } from 'express';
@@ -13,6 +24,8 @@ import {
   filterLabelsQuerySchema,
   legOptionsQuerySchema,
   listShipmentsQuerySchema,
+  priceCurrencyQuerySchema,
+  setGoodsCostSchema,
   updateShipmentSchema,
   type AssigneeOptionsQuery,
   type ChangeStatusDto,
@@ -20,10 +33,13 @@ import {
   type FilterLabelsQuery,
   type LegOptionsQuery,
   type ListShipmentsQuery,
+  type PriceCurrencyQuery,
+  type SetGoodsCostDto,
   type UpdateShipmentDto,
 } from '../schemas/shipments.schemas.js';
 import { ShipmentAssigneesService } from '../services/shipment-assignees.service.js';
 import { ShipmentFilterLabelsService } from '../services/shipment-filter-labels.service.js';
+import { ShipmentGoodsService } from '../services/shipment-goods.service.js';
 import { ShipmentLegsService } from '../services/shipment-legs.service.js';
 import { ShipmentsService } from '../services/shipments.service.js';
 
@@ -33,6 +49,7 @@ export class ShipmentsController {
     private readonly service: ShipmentsService,
     private readonly legs: ShipmentLegsService,
     private readonly assignees: ShipmentAssigneesService,
+    private readonly goods: ShipmentGoodsService,
     private readonly filterLabels: ShipmentFilterLabelsService,
   ) {}
 
@@ -71,6 +88,33 @@ export class ShipmentsController {
     @Query({ schema: filterLabelsQuerySchema }) query: FilterLabelsQuery,
   ) {
     return this.filterLabels.labels(user, query);
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Get('price-currency')
+  priceCurrency(
+    @CurrentUser() user: Principal,
+    @Query({ schema: priceCurrencyQuerySchema }) query: PriceCurrencyQuery,
+  ) {
+    return this.service.priceCurrency(user, query.customerId);
+  }
+
+  @Can(AccessPolicy, 'viewMoney')
+  @Get(':id/goods-costs')
+  goodsCosts(@CurrentUser() user: Principal, @Param('id', { schema: idParamSchema }) id: string) {
+    return this.goods.costs(user, id);
+  }
+
+  @Can(AccessPolicy, 'viewMoney')
+  @Put(':id/goods/:goodsId/cost')
+  setGoodsCost(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Param('goodsId', { schema: idParamSchema }) goodsId: string,
+    @Body({ schema: setGoodsCostSchema }) dto: SetGoodsCostDto,
+    @Req() req: Request,
+  ) {
+    return this.goods.setCost(user, id, goodsId, dto.cost, clientMeta(req));
   }
 
   @Can(AccessPolicy, 'operate')

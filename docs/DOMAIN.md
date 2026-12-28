@@ -6,7 +6,8 @@ A tenant books flight tickets for travelers between any two countries and ships 
 - Reference: `countries` (global, seeded), `categories`, `airlines`, `baggage_types` (editable; seeded per tenant with big, medium, cabin, backpack).
 - People: `customers` (optional own price list) with `customer_phones` and `customer_addresses`; `travelers` (not app users) with `traveler_phones`.
 - Travel: `flights`, `tickets` (one-way = 1 leg, round-trip = 2), `ticket_legs`, `ticket_leg_baggage`.
-- Shipments: `shipments` (one customer, exactly one ticket leg, never split), `shipment_items`, `shipment_assignees`, `shipment_status_history`.
+- Goods bought and resold: `products` (the company's list, not a stock count).
+- Shipments: `shipments` (one customer, exactly one ticket leg, never split), `shipment_items`, `shipment_goods`, `shipment_assignees`, `shipment_status_history`.
 - Money: `price_lists` / `price_list_versions` / `price_list_items`, `invoices`, `invoice_lines`, `payments`, `costs`, `exchange_rates`.
 - Collaboration: `attachments`, `chat_messages`, `chat_reads`.
 
@@ -23,7 +24,7 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Status**: drafted, prepared, on way, arrived, ready to deliver, delivered. Any transition allowed (including backwards); every change recorded with user and time. Separate `payment_status`: unpaid, partial, paid (derived from payments).
 - **Pricing**: per kg or per unit, optionally route-specific. Customer list overrides the tenant default. Versions are immutable with an effective date. Price is resolved and frozen into `invoice_lines` at the first payment; items and weights lock then. Later list changes never alter invoices.
 - **Currency**: tenant `base_currency` (default EGP, changeable). Rates are entered by the user only. A conversion always needs an explicit user-confirmed rate; the API rejects a conversion with no rate. Money rows store original amount and currency, the confirmed rate, base currency and base amount.
-- **Profit** per ticket = shipment revenue on its legs - own share of ticket cost - linked costs. Visible to owner/admin only.
+- **Profit** per ticket = shipment revenue on its legs - own share of ticket cost - linked costs - what resold goods cost. Visible to owner/admin only.
 - **Chat** is internal only. Realtime via Socket.IO (WebSocket): token in the `auth` payload, rooms `tenant:{id}` and `shipment:{id}`, typing indicators (ephemeral), read receipts via `shipment_read_state`. Writes go through REST; events are emitted after commit.
 - **Files**: S3-compatible API (RustFS in dev, S3 or R2 in prod), private bucket, presigned URLs, keys prefixed with `tenant_id`.
 
@@ -75,6 +76,14 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Access**: owner and admin manage lists and payments. Editors and the customer see a shipment's lines, total, paid and balance.
 - **Deferred**: converting ticket costs to the base currency moves to phase 7, where profit needs it.
 
+## Goods bought and resold
+- **Products** (`/products`): a name and, optionally, the usual cost, selling price and weight of one piece. They only fill in a new line; editing or archiving one never changes a shipment. Owner and admin edit; editors read them without the cost.
+- **Lines** (`shipment_goods`): product, quantity, price of one piece, cost of one piece in any currency, and an optional weight of the whole line. The weight counts towards the leg's load and is never charged per kg.
+- **Currency**: a shipment has one. Its goods set it (`goods_currency`), before the price lists; prices entered by hand must be in the same one (`GOODS_CURRENCY_MISMATCH`). Items by kg are then priced only from lists in that currency.
+- **Cost**: in another currency than the company's it needs a confirmed rate, kept on the line. Only `/shipments/:id/goods-costs` returns costs, to owner and admin. An editor who saves the goods keeps the costs that are there, and their new lines have none.
+- **First payment**: the lines are copied to the invoice and locked like items. The cost can still be corrected.
+- **Reports**: the cost counts from the first payment, together with the revenue. A line without one leaves the trip incomplete (`NO_GOODS_COST`).
+
 ## WhatsApp import
 
 - Owners and admins upload an exported chat (.zip). The backend only reads it: messages, files, contact cards, amounts and Trip.com itineraries, by fixed rules with no AI.
@@ -98,7 +107,7 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Costs**: extra spending recorded on a ticket (label, amount, currency). Archived, never deleted. No flight, shipment or general expenses.
 - **Rates**: a ticket cost or other cost in another currency needs a confirmed rate when saved. After the base currency changes, older amounts are flagged until saved again.
 - **Revenue**: the whole invoice once a first payment exists, with the collected amount beside it. An invoice in another currency is converted at the amount-weighted rate of its own payments. Shipments without a payment are shown as estimates and not counted.
-- **Profit** per trip (ticket) = revenue on its legs - our share of the ticket - its other costs. A trip with no cost, no share entered or a missing rate has no profit and is left out of monthly totals. Archived tickets are not reported.
+- **Profit** per trip (ticket) = revenue on its legs - our share of the ticket - its other costs - the cost of its resold goods. A trip with no cost, no share entered or a missing rate has no profit and is left out of monthly totals. Archived tickets are not reported.
 - **Month**: the month of the outbound departure. A round trip counts once.
 
 ## Phase 8: hardening and launch

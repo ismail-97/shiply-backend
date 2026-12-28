@@ -69,6 +69,10 @@ export class Shipment extends Model {
   @Column({ field: 'manual_pricing', type: DataType.JSONB })
   manualPricing: ManualPricing | null;
 
+  /** What the goods are sold in, and with them the whole shipment. Null without goods. */
+  @Column({ field: 'goods_currency', type: DataType.CHAR(3) })
+  goodsCurrency: string | null;
+
   @Column({ field: 'created_by', type: DataType.UUID })
   createdBy: string;
 

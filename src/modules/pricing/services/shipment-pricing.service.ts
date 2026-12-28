@@ -40,6 +40,8 @@ export class ShipmentPricingService {
       const empty = !dto.overrides.length && !dto.adjustments.length;
       // Amounts are meaningless without the currency they were typed in.
       const currency = dto.currency ?? (await this.quotes.quote(row, tx)).currency;
+      if (!empty && row.goodsCurrency && currency !== row.goodsCurrency)
+        throw new ApiError(HttpStatus.CONFLICT, 'GOODS_CURRENCY_MISMATCH');
       await row.update({ manualPricing: empty ? null : { ...dto, currency } }, { transaction: tx });
       const quote = await this.quotes.quote(row, tx);
       if (quote.total !== null && quote.total < 0)

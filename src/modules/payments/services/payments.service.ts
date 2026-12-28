@@ -189,7 +189,7 @@ export class PaymentsService {
   private linesOf(quote: QuoteView) {
     return [
       ...quote.lines.map((l) => ({
-        kind: 'item',
+        kind: l.kind,
         label: l.categoryName,
         description: l.description,
         unit: l.unit,

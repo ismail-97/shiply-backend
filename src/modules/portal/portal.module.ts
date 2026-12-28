@@ -4,6 +4,8 @@ import { PricingCoreModule } from '../../common/pricing/pricing-core.module.js';
 import {
   Flight,
   Shipment,
+  Product,
+  ShipmentGoods,
   ShipmentItem,
   ShipmentStatusHistory,
   TicketLeg,
@@ -14,7 +16,15 @@ import { PortalService } from './services/portal.service.js';
 @Module({
   imports: [
     PricingCoreModule,
-    SequelizeModule.forFeature([Shipment, ShipmentItem, ShipmentStatusHistory, Flight, TicketLeg]),
+    SequelizeModule.forFeature([
+      Shipment,
+      ShipmentGoods,
+      Product,
+      ShipmentItem,
+      ShipmentStatusHistory,
+      Flight,
+      TicketLeg,
+    ]),
   ],
   controllers: [PortalController],
   providers: [PortalService],

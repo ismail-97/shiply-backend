@@ -1,5 +1,9 @@
 import type { FlightSummary } from '../../../common/travel/flight-summary.js';
-import type { PaymentStatus, ShipmentStatus } from '../../../database/models/index.js';
+import type {
+  ConfirmedRate,
+  PaymentStatus,
+  ShipmentStatus,
+} from '../../../database/models/index.js';
 
 export interface LegView {
   id: string;
@@ -17,6 +21,34 @@ export interface ShipmentItemView {
   description: string | null;
   quantity: number;
   weightKg: number;
+}
+
+/** No cost here: this goes to roles that may not see it. */
+export interface ShipmentGoodsView {
+  id: string;
+  productId: string;
+  productName: string;
+  quantity: number;
+  /** Of the whole line. */
+  weightKg: number | null;
+  /** One piece, in minor units of the shipment's `goodsCurrency`. */
+  price: number;
+}
+
+/** Owner and admin only. */
+export interface GoodsCostsView {
+  baseCurrency: string;
+  lines: {
+    id: string;
+    /** `amount` is one piece, `baseAmount` the whole line. Null until someone fills it in. */
+    cost: {
+      amount: number;
+      currency: string;
+      rate: ConfirmedRate | null;
+      baseAmount: number;
+      baseCurrency: string;
+    } | null;
+  }[];
 }
 
 export interface DeliveryView {
@@ -63,6 +95,8 @@ export interface ShipmentView {
   delivery: DeliveryView;
   notes: string | null;
   items: ShipmentItemView[];
+  goods: ShipmentGoodsView[];
+  goodsCurrency: string | null;
   weightKg: number;
   createdAt: Date;
   archivedAt: Date | null;

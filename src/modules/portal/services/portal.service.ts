@@ -12,7 +12,9 @@ import {
   Airline,
   Category,
   Flight,
+  Product,
   Shipment,
+  ShipmentGoods,
   ShipmentItem,
   ShipmentStatusHistory,
   TicketLeg,
@@ -32,6 +34,7 @@ export class PortalService {
     private readonly quotes: QuoteService,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
     @InjectModel(ShipmentItem) private readonly items: typeof ShipmentItem,
+    @InjectModel(ShipmentGoods) private readonly goods: typeof ShipmentGoods,
     @InjectModel(ShipmentStatusHistory) private readonly history: typeof ShipmentStatusHistory,
     @InjectModel(Flight) private readonly flights: typeof Flight,
     @InjectModel(TicketLeg) private readonly legs: typeof TicketLeg,
@@ -136,6 +139,14 @@ export class PortalService {
       order: [['position', 'ASC']],
       transaction: tx,
     });
+    const goods = await this.goods.findAll({
+      where: { shipmentId: rows.map((r) => r.id) },
+      // The cost is not theirs to see, so it is not even read.
+      attributes: ['shipmentId', 'quantity', 'weightKg'],
+      include: [{ model: Product, attributes: ['name'] }],
+      order: [['position', 'ASC']],
+      transaction: tx,
+    });
     const legs = await this.legs.findAll({
       where: { id: rows.map((r) => r.ticketLegId) },
       include: [{ model: Flight, include: [Airline] }],
@@ -145,6 +156,7 @@ export class PortalService {
 
     return rows.map((r) => {
       const own = items.filter((i) => i.shipmentId === r.id);
+      const ownGoods = goods.filter((g) => g.shipmentId === r.id);
       return {
         id: r.id,
         number: r.number,
@@ -163,7 +175,12 @@ export class PortalService {
           quantity: i.quantity,
           weightKg: Number(i.weightKg),
         })),
-        weightKg: sumKg(own.map((i) => i.weightKg)),
+        goods: ownGoods.map((g) => ({
+          productName: g.product.name,
+          quantity: g.quantity,
+          weightKg: g.weightKg === null ? null : Number(g.weightKg),
+        })),
+        weightKg: sumKg([...own, ...ownGoods].map((i) => i.weightKg ?? 0)),
         createdAt: r.createdAt,
       };
     });

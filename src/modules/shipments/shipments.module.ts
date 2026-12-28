@@ -8,13 +8,17 @@ import {
   Customer,
   CustomerAddress,
   CustomerPhone,
+  ExchangeRate,
   Flight,
   Invoice,
   Membership,
+  Product,
   Shipment,
   ShipmentAssignee,
+  ShipmentGoods,
   ShipmentItem,
   ShipmentStatusHistory,
+  Tenant,
   Ticket,
   TicketLeg,
   Traveler,
@@ -22,6 +26,7 @@ import {
 import { ShipmentsController } from './controllers/shipments.controller.js';
 import { ShipmentAssigneesService } from './services/shipment-assignees.service.js';
 import { ShipmentFilterLabelsService } from './services/shipment-filter-labels.service.js';
+import { ShipmentGoodsService } from './services/shipment-goods.service.js';
 import { ShipmentLegsService } from './services/shipment-legs.service.js';
 import { ShipmentsService } from './services/shipments.service.js';
 
@@ -33,6 +38,10 @@ import { ShipmentsService } from './services/shipments.service.js';
       ShipmentAssignee,
       Membership,
       ShipmentItem,
+      ShipmentGoods,
+      Product,
+      Tenant,
+      ExchangeRate,
       ShipmentStatusHistory,
       Customer,
       CustomerAddress,
@@ -50,6 +59,7 @@ import { ShipmentsService } from './services/shipments.service.js';
     ShipmentsService,
     ShipmentAssigneesService,
     ShipmentFilterLabelsService,
+    ShipmentGoodsService,
     ShipmentLegsService,
     LegLoadService,
     LegLimitService,

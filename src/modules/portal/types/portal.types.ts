@@ -15,6 +15,7 @@ export interface PortalShipmentView {
     phone: string | null;
   };
   items: { categoryName: string; description: string | null; quantity: number; weightKg: number }[];
+  goods: { productName: string; quantity: number; weightKg: number | null }[];
   weightKg: number;
   createdAt: Date;
   /** Only on the single-shipment view. */

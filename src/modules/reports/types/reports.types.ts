@@ -1,5 +1,5 @@
 /** Why a trip has no profit figure yet. */
-export type Missing = 'NO_COST' | 'NO_SHARE' | 'NO_RATE';
+export type Missing = 'NO_COST' | 'NO_SHARE' | 'NO_RATE' | 'NO_GOODS_COST';
 
 /** All amounts are minor units of the company's base currency. */
 export interface TripReport {
@@ -16,6 +16,8 @@ export interface TripReport {
   collected: number;
   ticketShare: number;
   otherCosts: number;
+  /** What the resold goods were bought for, on shipments that count as revenue. */
+  goodsCosts: number;
   /** Null while something is missing. */
   profit: number | null;
   missing: Missing[];
@@ -43,5 +45,6 @@ export interface MonthReport {
   collected: number;
   ticketShare: number;
   otherCosts: number;
+  goodsCosts: number;
   profit: number;
 }

@@ -10,9 +10,11 @@ export class LegLoadService {
   async byLeg(legIds: readonly string[], tx: Transaction): Promise<Map<string, number>> {
     if (legIds.length === 0) return new Map();
     const rows = await this.sequelize.query<{ leg: string; kg: string }>(
-      `SELECT s.ticket_leg_id AS leg, sum(i.weight_kg) AS kg
+      `SELECT s.ticket_leg_id AS leg, sum(w.weight_kg) AS kg
          FROM shipments s
-         JOIN shipment_items i ON i.shipment_id = s.id
+         JOIN (SELECT shipment_id, weight_kg FROM shipment_items
+               UNION ALL
+               SELECT shipment_id, weight_kg FROM shipment_goods) w ON w.shipment_id = s.id
         WHERE s.ticket_leg_id IN (:legIds) AND s.archived_at IS NULL
         GROUP BY s.ticket_leg_id`,
       { replacements: { legIds: [...legIds] }, type: QueryTypes.SELECT, transaction: tx },

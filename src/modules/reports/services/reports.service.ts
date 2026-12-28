@@ -33,12 +33,21 @@ interface TripRow {
   collected: string;
   share: string | null;
   other_costs: string;
+  goods_costs: string;
   missing: Missing[];
   total: string;
 }
 
 type MonthRow = Record<
-  'trips' | 'incomplete' | 'awaiting' | 'revenue' | 'collected' | 'share' | 'other_costs' | 'total',
+  | 'trips'
+  | 'incomplete'
+  | 'awaiting'
+  | 'revenue'
+  | 'collected'
+  | 'share'
+  | 'other_costs'
+  | 'goods_costs'
+  | 'total',
   string | null
 > & { month: string };
 
@@ -111,6 +120,7 @@ export class ReportsService {
            sum(collected) ${complete} AS collected,
            sum(share) ${complete} AS share,
            sum(other_costs) ${complete} AS other_costs,
+           sum(goods_costs) ${complete} AS goods_costs,
            count(*) OVER () AS total
          FROM trips GROUP BY month ORDER BY month DESC LIMIT :limit OFFSET :offset`,
         { tenantId: actor.tenantId, base, limit, offset: (page - 1) * limit },
@@ -122,6 +132,7 @@ export class ReportsService {
           const revenue = Number(r.revenue ?? 0);
           const ticketShare = Number(r.share ?? 0);
           const otherCosts = Number(r.other_costs ?? 0);
+          const goodsCosts = Number(r.goods_costs ?? 0);
           return {
             month: r.month,
             trips: Number(r.trips),
@@ -131,7 +142,8 @@ export class ReportsService {
             collected: Number(r.collected ?? 0),
             ticketShare,
             otherCosts,
-            profit: revenue - ticketShare - otherCosts,
+            goodsCosts,
+            profit: revenue - ticketShare - otherCosts - goodsCosts,
           };
         }),
         meta: metaOf(page, limit, Number(rows[0]?.total ?? 0)),
@@ -210,6 +222,7 @@ export class ReportsService {
     const revenue = Number(r.revenue);
     const ticketShare = Number(r.share ?? 0);
     const otherCosts = Number(r.other_costs);
+    const goodsCosts = Number(r.goods_costs);
     return {
       ticketId: r.ticket_id,
       travelerName: r.traveler_name,
@@ -222,7 +235,8 @@ export class ReportsService {
       collected: Number(r.collected),
       ticketShare,
       otherCosts,
-      profit: r.missing.length ? null : revenue - ticketShare - otherCosts,
+      goodsCosts,
+      profit: r.missing.length ? null : revenue - ticketShare - otherCosts - goodsCosts,
       missing: r.missing,
     };
   }

@@ -41,6 +41,20 @@ export const TRIPS = `
     WHERE tenant_id = :tenantId AND archived_at IS NULL
     GROUP BY ticket_id
   ),
+  goods AS (
+    -- Counted together with the revenue they bring, from the first payment on.
+    SELECT l.ticket_id,
+      coalesce(sum(CASE WHEN g.cost_currency = :base THEN g.cost_amount * g.quantity
+                        WHEN g.cost_base_currency = :base THEN g.cost_base_amount END), 0) AS amount,
+      count(*) FILTER (WHERE g.cost_amount IS NULL) AS uncosted,
+      count(*) FILTER (WHERE g.cost_currency <> :base AND g.cost_base_currency <> :base) AS unrated
+    FROM shipment_goods g
+    JOIN invoiced v ON v.shipment_id = g.shipment_id
+    JOIN shipments s ON s.id = g.shipment_id AND s.archived_at IS NULL
+    JOIN ticket_legs l ON l.id = s.ticket_leg_id
+    WHERE g.tenant_id = :tenantId
+    GROUP BY l.ticket_id
+  ),
   journey AS (
     SELECT l.ticket_id,
       min(f.departs_at_local) AS departs_at,
@@ -63,12 +77,15 @@ export const TRIPS = `
       coalesce(r.revenue, 0) AS revenue,
       coalesce(r.collected, 0) AS collected,
       coalesce(o.amount, 0) AS other_costs,
-      coalesce(r.unrated, 0) + coalesce(o.unrated, 0) AS unrated
+      coalesce(g.amount, 0) AS goods_costs,
+      coalesce(g.uncosted, 0) AS uncosted,
+      coalesce(r.unrated, 0) + coalesce(o.unrated, 0) + coalesce(g.unrated, 0) AS unrated
     FROM tickets t
     JOIN travelers tr ON tr.id = t.traveler_id
     JOIN journey j ON j.ticket_id = t.id
     LEFT JOIN revenue r ON r.ticket_id = t.id
     LEFT JOIN other o ON o.ticket_id = t.id
+    LEFT JOIN goods g ON g.ticket_id = t.id
     WHERE t.tenant_id = :tenantId AND t.archived_at IS NULL
   ),
   trips AS (
@@ -78,7 +95,8 @@ export const TRIPS = `
         CASE WHEN cost_amount IS NULL THEN 'NO_COST'
              WHEN paid_share_amount IS NULL THEN 'NO_SHARE' END,
         CASE WHEN unrated > 0 OR (paid_share_amount IS NOT NULL AND share IS NULL)
-             THEN 'NO_RATE' END
+             THEN 'NO_RATE' END,
+        CASE WHEN uncosted > 0 THEN 'NO_GOODS_COST' END
       ], NULL) AS missing
     FROM priced
   )

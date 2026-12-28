@@ -1,10 +1,13 @@
 import { z } from 'zod';
+import { CURRENCIES } from '../../../common/currencies.js';
 import {
   archivedFilter,
   optionalText,
 } from '../../../common/master-data/schemas/master.schemas.js';
+import { pieceAmount } from '../../../common/money/money.schemas.js';
 import { listQuerySchema } from '../../../common/pagination/index.js';
 import { PAYMENT_STATUSES, SHIPMENT_STATUSES } from '../../../database/models/index.js';
+import { rateSchema } from '../../payments/schemas/payments.schemas.js';
 
 const itemSchema = z.object({
   categoryId: z.uuid(),
@@ -15,6 +18,43 @@ const itemSchema = z.object({
 });
 
 const items = z.array(itemSchema).max(50);
+
+/** What one piece was bought for. */
+const goodsCostSchema = z.object({
+  amount: pieceAmount,
+  currency: z.enum(CURRENCIES),
+  /** Needed when the currency is not the company's. */
+  rate: rateSchema.nullish(),
+});
+
+const goodsLineSchema = z.object({
+  /** The line it was, on an update. Without it the line is new. */
+  id: z.uuid().optional(),
+  productId: z.uuid(),
+  quantity: z.number().int().min(1).max(100_000),
+  /** Weight of the whole line. */
+  weightKg: z.number().positive().max(999_999).multipleOf(0.01).nullish(),
+  /** One piece, in `goods.currency`. */
+  price: pieceAmount,
+  /** Owner and admin only. Left out, the line keeps the cost it has. */
+  cost: goodsCostSchema.nullable().optional(),
+});
+
+const goods = z.object({
+  /** What they are sold in, and with them the whole shipment. */
+  currency: z.enum(CURRENCIES),
+  lines: z
+    .array(goodsLineSchema)
+    .max(50)
+    .refine((lines) => {
+      const ids = lines.flatMap((l) => l.id ?? []);
+      return new Set(ids).size === ids.length;
+    }, 'Line repeated'),
+});
+
+export const setGoodsCostSchema = z.object({ cost: goodsCostSchema.nullable() });
+
+export const priceCurrencyQuerySchema = z.object({ customerId: z.uuid().optional() });
 
 /** User ids of team members. Left out on an update, the shipment keeps the ones it has. */
 const assigneeIds = z
@@ -30,6 +70,7 @@ const fields = {
   phoneId: z.uuid().nullable().optional(),
   notes: optionalText(2000),
   assigneeIds: assigneeIds.optional(),
+  goods: goods.optional(),
 };
 
 /** Comma-separated in the query string, e.g. `status=drafted,prepared`. */
@@ -94,3 +135,7 @@ export type CreateShipmentDto = z.infer<typeof createShipmentSchema>;
 export type UpdateShipmentDto = z.infer<typeof updateShipmentSchema>;
 export type ChangeStatusDto = z.infer<typeof changeStatusSchema>;
 export type ItemInput = z.infer<typeof itemSchema>;
+export type GoodsInput = z.infer<typeof goodsLineSchema>;
+export type GoodsCostInput = z.infer<typeof goodsCostSchema>;
+export type SetGoodsCostDto = z.infer<typeof setGoodsCostSchema>;
+export type PriceCurrencyQuery = z.infer<typeof priceCurrencyQuerySchema>;
