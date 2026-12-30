@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/sequelize';
 import { Op, type Transaction } from 'sequelize';
 import {
   Category,
+  Cost,
   Customer,
   Flight,
   Invoice,
@@ -17,13 +18,38 @@ import {
   ShipmentItem,
   Tenant,
   TicketLeg,
+  type PaymentStatus,
 } from '../../database/models/index.js';
 import { lineAmount } from '../money/money.js';
 import { matchPrice, type Route } from './match-price.js';
-import type { QuoteLine, QuoteTotal, QuoteView } from './quote.types.js';
+import type { QuoteCharge, QuoteLine, QuoteTotal, QuoteView } from './quote.types.js';
 
 /** Without a customer only the company's default list applies. */
 type PricedFor = Pick<Shipment, 'tenantId'> & { customerId?: string };
+
+/** The sum, or null while one of the amounts is unknown. */
+const sumOf = (amounts: (number | null)[]): number | null =>
+  amounts.reduce((sum, n) => (sum === null || n === null ? null : sum + n), 0);
+
+/** What a cost adds to a price in this currency. */
+function chargeOf(cost: Cost, currency: string): QuoteCharge {
+  const known: [string | null, string | number | null][] = [
+    [cost.currency, cost.amount],
+    [cost.chargeCurrency, cost.chargeAmount],
+    [cost.baseCurrency, cost.baseAmount],
+  ];
+  const match = known.find(([c]) => c === currency);
+  return { label: cost.label, amount: match ? Number(match[1]) : null };
+}
+
+/** The price itself, without the costs the customer pays on top. */
+export const priceOf = (quote: QuoteView): number | null =>
+  sumOf([...quote.lines.map((l) => l.amount), ...quote.adjustments.map((a) => a.amount)]);
+
+export function paymentStatusOf(paid: number, due: number | null): PaymentStatus {
+  if (paid <= 0) return 'unpaid';
+  return due !== null && paid >= due ? 'paid' : 'partial';
+}
 
 export const today = () => new Date().toISOString().slice(0, 10);
 
@@ -34,6 +60,7 @@ export const today = () => new Date().toISOString().slice(0, 10);
 @Injectable()
 export class QuoteService {
   constructor(
+    @InjectModel(Cost) private readonly costs: typeof Cost,
     @InjectModel(Customer) private readonly customers: typeof Customer,
     @InjectModel(Invoice) private readonly invoices: typeof Invoice,
     @InjectModel(InvoiceLine) private readonly invoiceLines: typeof InvoiceLine,
@@ -64,11 +91,16 @@ export class QuoteService {
       attributes: ['shipmentId', 'currency', 'total'],
       transaction: tx,
     });
+    const costs = await this.costsOf(
+      invoices.map((i) => i.shipmentId),
+      tx,
+    );
     const totals = new Map<string, QuoteTotal>(
-      invoices.map((i) => [
-        i.shipmentId,
-        { currency: i.currency, locked: true, total: Number(i.total) },
-      ]),
+      invoices.map((i) => {
+        const charges = this.chargesOf(i.shipmentId, i.currency, costs);
+        const total = sumOf([Number(i.total), ...charges.map((c) => c.amount)]);
+        return [i.shipmentId, { currency: i.currency, locked: true, total }];
+      }),
     );
     const open = shipments.filter((s) => !totals.has(s.id));
     for (const [id, { currency, total }] of await this.live(open, tx))
@@ -87,6 +119,13 @@ export class QuoteService {
     return { currency: lists.get(customerId)![0]?.currency ?? baseCurrency, baseCurrency };
   }
 
+  /** What the customer owes in all: the invoice and the costs on its shipment. */
+  async dueOn(invoice: Invoice, tx: Transaction): Promise<number | null> {
+    const costs = await this.costsOf([invoice.shipmentId], tx);
+    const charges = this.chargesOf(invoice.shipmentId, invoice.currency, costs);
+    return sumOf([Number(invoice.total), ...charges.map((c) => c.amount)]);
+  }
+
   /** Sum of what live payments settle on an invoice. */
   async paidOn(invoiceId: string, tx: Transaction): Promise<number> {
     const sum = await this.payments.sum('invoiceAmount', {
@@ -102,7 +141,9 @@ export class QuoteService {
       order: [['position', 'ASC']],
       transaction: tx,
     });
-    const total = Number(invoice.total);
+    const costs = await this.costsOf([shipment.id], tx);
+    const charges = this.chargesOf(shipment.id, invoice.currency, costs);
+    const total = sumOf([Number(invoice.total), ...charges.map((c) => c.amount)]);
     const paid = await this.paidOn(invoice.id, tx);
     return {
       currency: invoice.currency,
@@ -125,9 +166,10 @@ export class QuoteService {
       adjustments: rows
         .filter((r) => r.kind === 'adjustment')
         .map((r) => ({ label: r.label, amount: Number(r.amount) })),
+      charges,
       total,
       paid,
-      balance: total - paid,
+      balance: total === null ? null : total - paid,
       paymentStatus: shipment.paymentStatus,
     };
   }
@@ -144,6 +186,7 @@ export class QuoteService {
       transaction: tx,
     });
     const goods = await this.goodsLines(ids, tx);
+    const costs = await this.costsOf(ids, tx);
     const listsOf = await this.applicableLists(
       tenantId,
       shipments.map((s) => s.customerId),
@@ -167,7 +210,7 @@ export class QuoteService {
           ...this.itemLines(s, own, prices, routes.get(s.ticketLegId)!),
           ...(goods.get(s.id) ?? []),
         ];
-        return [s.id, this.liveView(s, currency, lines)];
+        return [s.id, this.liveView(s, currency, lines, this.chargesOf(s.id, currency, costs))];
       }),
     );
   }
@@ -197,26 +240,38 @@ export class QuoteService {
     });
   }
 
-  private liveView(shipment: Shipment, currency: string, lines: QuoteLine[]): QuoteView {
+  private liveView(
+    shipment: Shipment,
+    currency: string,
+    lines: QuoteLine[],
+    charges: QuoteCharge[],
+  ): QuoteView {
     const adjustments = shipment.manualPricing?.adjustments ?? [];
-    const complete = lines.every((l) => l.amount !== null);
-    const total = complete
-      ? [...lines.map((l) => l.amount!), ...adjustments.map((a) => a.amount)].reduce(
-          (sum, n) => sum + n,
-          0,
-        )
-      : null;
+    const total = sumOf([...lines, ...adjustments, ...charges].map((l) => l.amount));
     return {
       currency,
       locked: false,
       invoiceNumber: null,
       lines,
       adjustments,
+      charges,
       total,
       paid: 0,
       balance: total,
       paymentStatus: shipment.paymentStatus,
     };
+  }
+
+  private costsOf(shipmentIds: string[], tx: Transaction): Promise<Cost[]> {
+    return this.costs.findAll({
+      where: { shipmentId: shipmentIds, archivedAt: null },
+      order: [['createdAt', 'ASC']],
+      transaction: tx,
+    });
+  }
+
+  private chargesOf(shipmentId: string, currency: string, costs: Cost[]): QuoteCharge[] {
+    return costs.filter((c) => c.shipmentId === shipmentId).map((c) => chargeOf(c, currency));
   }
 
   private async goodsLines(ids: string[], tx: Transaction): Promise<Map<string, QuoteLine[]>> {

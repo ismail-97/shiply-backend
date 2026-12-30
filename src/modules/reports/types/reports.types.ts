@@ -30,8 +30,8 @@ export interface TripShipment {
   id: string;
   number: number;
   customerName: string;
-  /** In the invoice's own currency; null until the first payment. */
-  invoiced: { currency: string; total: number; paid: number } | null;
+  /** In the invoice's own currency, with the costs on top; null until the first payment. */
+  invoiced: { currency: string; total: number | null; paid: number } | null;
   /** What it would cost today, while there is no invoice. */
   estimate: { currency: string; total: number | null } | null;
   /** Spent on it, in the base currency. Leaves out amounts that still need a rate. */

@@ -8,7 +8,7 @@ import { ApiError } from '../../../common/api-error.js';
 import type { ClientMeta } from '../../../common/client-meta.js';
 import { convert } from '../../../common/money/money.js';
 import { paginate, type Paginated } from '../../../common/pagination/index.js';
-import { QuoteService } from '../../../common/pricing/quote.service.js';
+import { QuoteService, paymentStatusOf, priceOf } from '../../../common/pricing/quote.service.js';
 import type { QuoteView } from '../../../common/pricing/quote.types.js';
 import {
   Customer,
@@ -20,7 +20,6 @@ import {
   Tenant,
   User,
   type ConfirmedRate,
-  type PaymentStatus,
 } from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import { RealtimeBus } from '../../realtime/realtime-bus.service.js';
@@ -79,7 +78,9 @@ export class PaymentsService {
       const tenant = (await this.tenants.findByPk(actor.tenantId, { transaction: tx }))!;
       let invoiceAmount = this.converted(dto, invoice.currency);
       const baseAmount = this.converted(dto, tenant.baseCurrency);
-      const balance = Number(invoice.total) - (await this.quotes.paidOn(invoice.id, tx));
+      const due = await this.quotes.dueOn(invoice, tx);
+      if (due === null) throw new ApiError(HttpStatus.CONFLICT, 'PRICE_MISSING');
+      const balance = due - (await this.quotes.paidOn(invoice.id, tx));
       const slack = dto.currency === invoice.currency ? 0 : Math.floor(balance * ROUNDING_SLACK);
       if (balance <= 0 || invoiceAmount > balance + slack || invoiceAmount <= 0)
         throw new ApiError(HttpStatus.CONFLICT, 'OVERPAYMENT');
@@ -152,16 +153,17 @@ export class PaymentsService {
    */
   private async settle(shipment: Shipment, invoice: Invoice, tx: Transaction): Promise<void> {
     const paid = await this.quotes.paidOn(invoice.id, tx);
-    const status: PaymentStatus =
-      paid <= 0 ? 'unpaid' : paid >= Number(invoice.total) ? 'paid' : 'partial';
+    const paymentStatus = paymentStatusOf(paid, await this.quotes.dueOn(invoice, tx));
     if (paid <= 0) await invoice.update({ voidedAt: new Date() }, { transaction: tx });
-    await shipment.update({ paymentStatus: status }, { transaction: tx });
+    await shipment.update({ paymentStatus }, { transaction: tx });
   }
 
   private async freeze(actor: Principal, shipment: Shipment, tx: Transaction): Promise<Invoice> {
     const quote = await this.quotes.quote(shipment, tx);
     if (quote.total === null) throw new ApiError(HttpStatus.CONFLICT, 'PRICE_MISSING');
-    if (quote.total <= 0) throw new ApiError(HttpStatus.CONFLICT, 'INVALID_TOTAL');
+    // The costs on top are not part of the invoice: they can still change after it.
+    const total = priceOf(quote)!;
+    if (total <= 0) throw new ApiError(HttpStatus.CONFLICT, 'INVALID_TOTAL');
     const { tenantId } = actor;
     const invoice = await this.invoices.create(
       {
@@ -169,7 +171,7 @@ export class PaymentsService {
         number: await this.nextNumber(tenantId, tx),
         shipmentId: shipment.id,
         currency: quote.currency,
-        total: quote.total,
+        total,
         createdBy: actor.userId,
       },
       { transaction: tx },

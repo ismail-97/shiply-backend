@@ -8,14 +8,7 @@ import type { Paginated } from '../../../common/pagination/index.js';
 import { escapeLike } from '../../../common/pagination/utils/paginate.js';
 import { QuoteService } from '../../../common/pricing/quote.service.js';
 import { formatLocalTime } from '../../../common/travel/local-time.js';
-import {
-  Cost,
-  Customer,
-  Invoice,
-  Shipment,
-  Tenant,
-  TicketLeg,
-} from '../../../database/models/index.js';
+import { Cost, Customer, Shipment, Tenant, TicketLeg } from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import type { MonthReportQuery, TripReportQuery } from '../schemas/reports.schemas.js';
 import type {
@@ -76,7 +69,6 @@ export class ReportsService {
     @InjectModel(TicketLeg) private readonly legs: typeof TicketLeg,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
     @InjectModel(Customer) private readonly customers: typeof Customer,
-    @InjectModel(Invoice) private readonly invoices: typeof Invoice,
     @InjectModel(Cost) private readonly costs: typeof Cost,
   ) {}
 
@@ -206,11 +198,6 @@ export class ReportsService {
       attributes: ['id', 'name'],
       transaction: tx,
     });
-    const invoices = await this.invoices.findAll({
-      where: { shipmentId: rows.map((r) => r.id), voidedAt: null },
-      transaction: tx,
-    });
-
     const costs = await this.costs.findAll({
       where: { shipmentId: rows.map((r) => r.id), archivedAt: null },
       transaction: tx,
@@ -225,20 +212,13 @@ export class ReportsService {
 
     const result: TripShipment[] = [];
     for (const s of rows) {
-      const invoice = invoices.find((i) => i.shipmentId === s.id);
-      const quote = invoice ? null : await this.quotes.quote(s, tx);
+      const { currency, locked, total, paid } = await this.quotes.quote(s, tx);
       result.push({
         id: s.id,
         number: s.number,
         customerName: customers.find((c) => c.id === s.customerId)!.name,
-        invoiced: invoice
-          ? {
-              currency: invoice.currency,
-              total: Number(invoice.total),
-              paid: await this.quotes.paidOn(invoice.id, tx),
-            }
-          : null,
-        estimate: quote ? { currency: quote.currency, total: quote.total } : null,
+        invoiced: locked ? { currency, total, paid } : null,
+        estimate: locked ? null : { currency, total },
         costs: costsOf(s.id),
       });
     }

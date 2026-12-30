@@ -173,56 +173,89 @@ describe('costs and profit reports (e2e)', () => {
     expect(detail.items[0].invoiced).toEqual({ currency: 'USD', total: 4_000, paid: 4_000 });
   });
 
-  it('takes the costs of a shipment out of the profit', async () => {
+  it('charges the costs of a shipment to the customer, and never counts them as profit', async () => {
     const c = await company(usdTicket);
     const path = `/shipments/${c.shipment.id}/costs`;
     const trip = async () => (await get(c.token, `/reports/tickets/${c.ticket.id}`)) as object;
     const refused = await post(c.token, path, { label: 'Taxi', amount: 100, currency: 'USD' }, 400);
     expect(refused.code).toBe('RATE_REQUIRED');
 
-    // Spent already, so it counts before the customer pays.
-    await post(c.token, path, { label: 'Delivery', amount: 5_000, currency: 'EGP' });
+    // Priced in USD, so an amount in EGP needs a rate towards that too.
+    const delivery = { label: 'Delivery', amount: 5_000, currency: 'EGP' };
+    expect((await post(c.token, path, delivery, 400)).code).toBe('RATE_REQUIRED');
+    const first = await post(c.token, path, { ...delivery, priceRate: USD(50) });
     const taxi = { label: 'Taxi', amount: 100, currency: 'USD', rate: USD(50) };
     const { id, shipmentId, ticketId } = await post(c.token, path, taxi);
     expect([shipmentId, ticketId]).toEqual([c.shipment.id, null]);
     expect(await trip()).toMatchObject({
-      shipmentCosts: 10_000,
-      otherCosts: 0,
-      profit: -60_000,
-      items: [{ costs: 10_000 }],
+      shipmentCosts: 0,
+      profit: -50_000,
+      items: [{ costs: 10_000, estimate: { currency: 'USD', total: 4_200 } }],
+    });
+    const price = () => get(c.token, `/shipments/${c.shipment.id}/price`);
+    const status = async () =>
+      (await get(c.token, `/shipments/${c.shipment.id}`)).paymentStatus as string;
+    expect(await price()).toMatchObject({
+      total: 4_200,
+      charges: [
+        { label: 'Delivery', amount: 100 },
+        { label: 'Taxi', amount: 100 },
+      ],
     });
 
-    // Still open after a payment, and nothing the customer pays changes.
-    await pay(c.token, c.shipment.id, 4_000, 50);
-    await post(c.token, path, { label: 'Tape', amount: 1_000, currency: 'EGP' });
+    // Still open after the customer paid it all: the new one is owed on top.
+    await pay(c.token, c.shipment.id, 4_200, 50);
+    expect(await status()).toBe('paid');
+    const tape = { label: 'Tape', amount: 1_000, currency: 'EGP', priceRate: USD(50) };
+    await post(c.token, path, tape);
+    expect(await status()).toBe('partial');
+    expect(await price()).toMatchObject({ total: 4_220, paid: 4_200, balance: 20 });
+    expect((await get(c.token, '/shipments')).items[0].price.total).toBe(4_220);
     await post(c.token, `/tickets/${c.ticket.id}/costs`, {
       label: 'Customs',
       amount: 2_000,
       currency: 'EGP',
     });
     expect(await trip()).toMatchObject({
-      revenue: 200_000,
+      revenue: 211_000,
+      collected: 210_000,
       otherCosts: 2_000,
       shipmentCosts: 11_000,
-      profit: 137_000,
+      profit: 148_000,
+      items: [{ invoiced: { currency: 'USD', total: 4_220, paid: 4_200 } }],
     });
-    expect((await get(c.token, `/shipments/${c.shipment.id}/price`)).total).toBe(4_000);
     expect((await get(c.token, path)).items).toHaveLength(3);
     expect((await get(c.token, `/tickets/${c.ticket.id}/costs`)).items).toHaveLength(1);
 
+    // What the customer already paid for stays until the payment is voided.
+    const paidFor = await post(c.token, `/costs/${id}/archive`, {}, 409);
+    expect(paidFor.code).toBe('COST_ALREADY_PAID');
+    const [payment] = (await get(c.token, `/payments?shipmentId=${c.shipment.id}`)).items;
+    await post(c.token, `/payments/${payment.id}/void`, { reason: 'Wrong' }, 200);
     await post(c.token, `/costs/${id}/archive`, {}, 200);
+    await pay(c.token, c.shipment.id, 4_120, 50);
+    expect(await status()).toBe('paid');
+    expect((await post(c.token, `/costs/${first.id}/archive`, {}, 409)).code).toBe(
+      'COST_ALREADY_PAID',
+    );
     const [march] = (await get(c.token, '/reports/months')).items;
-    expect(march).toMatchObject({ shipmentCosts: 6_000, profit: 142_000 });
+    expect(march).toMatchObject({ revenue: 206_000, shipmentCosts: 6_000, profit: 148_000 });
 
     // After the company's currency changes, both need a rate again.
     await patch(c.token, '/settings', { baseCurrency: 'TRY' });
     expect(await trip()).toMatchObject({ profit: null, missing: ['NO_RATE'] });
   });
 
-  it('counts the costs of a shipment where it rides, and not once it is archived', async () => {
+  it('counts the costs of a shipment on the ticket it rides on', async () => {
     const c = await company(usdTicket);
     const path = `/shipments/${c.shipment.id}`;
-    await post(c.token, `${path}/costs`, { label: 'Delivery', amount: 500, currency: 'EGP' });
+    await post(c.token, `${path}/costs`, {
+      label: 'Delivery',
+      amount: 500,
+      currency: 'EGP',
+      priceRate: USD(50),
+    });
+    await pay(c.token, c.shipment.id, 1_000, 50);
     const traveler = await post(c.token, '/travelers', { name: 'Omar' });
     const second = await post(c.token, '/tickets', {
       travelerId: traveler.id,
@@ -233,8 +266,6 @@ describe('costs and profit reports (e2e)', () => {
     expect([await costsOf(c.ticket.id), await costsOf(second.id)]).toEqual([500, 0]);
     await patch(c.token, path, { ticketLegId: second.legs[0].id });
     expect([await costsOf(c.ticket.id), await costsOf(second.id)]).toEqual([0, 500]);
-    await post(c.token, `${path}/archive`, {}, 200);
-    expect(await costsOf(second.id)).toBe(0);
   });
 
   it('leaves a trip out of the totals while something is missing', async () => {

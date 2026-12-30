@@ -5,8 +5,10 @@ import { AuditService } from '../../audit/audit.service.js';
 import type { Principal } from '../../auth/auth.types.js';
 import { ApiError } from '../../../common/api-error.js';
 import type { ClientMeta } from '../../../common/client-meta.js';
+import { convert } from '../../../common/money/money.js';
 import { toBase } from '../../../common/money/to-base.js';
 import { paginate, type Paginated } from '../../../common/pagination/index.js';
+import { QuoteService, paymentStatusOf } from '../../../common/pricing/quote.service.js';
 import {
   Cost,
   ExchangeRate,
@@ -17,6 +19,7 @@ import {
   type ConfirmedRate,
 } from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
+import { RealtimeBus } from '../../realtime/realtime-bus.service.js';
 import type { CreateCostDto, ListCostsQuery } from '../schemas/costs.schemas.js';
 
 /** What the money was spent on. */
@@ -43,6 +46,8 @@ export class CostsService {
   constructor(
     private readonly db: TenantDb,
     private readonly audit: AuditService,
+    private readonly quotes: QuoteService,
+    private readonly bus: RealtimeBus,
     @InjectModel(Cost) private readonly costs: typeof Cost,
     @InjectModel(Ticket) private readonly tickets: typeof Ticket,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
@@ -75,7 +80,7 @@ export class CostsService {
     meta: ClientMeta,
   ): Promise<CostView> {
     const view = await this.run(actor, async (tx) => {
-      await this.assertTarget(actor, target, tx);
+      const shipment = await this.assertTarget(actor, target, tx, true);
       const { tenantId, userId } = actor;
       const tenant = (await this.tenants.findByPk(tenantId, { transaction: tx }))!;
       const base = tenant.baseCurrency;
@@ -90,17 +95,19 @@ export class CostsService {
           baseAmount: toBase(dto.amount, dto.currency, base, rate),
           baseCurrency: base,
           rate,
+          ...(shipment && (await this.chargeOf(shipment, dto, rate, tx))),
           createdBy: userId,
         },
         { transaction: tx },
       );
-      if (rate)
+      if (shipment) await this.settle(shipment, tx);
+      for (const { from, to, rate: value } of [rate, dto.priceRate].filter((r) => !!r))
         await this.rates.create(
           {
             tenantId,
-            fromCurrency: rate.from,
-            toCurrency: rate.to,
-            rate: rate.rate,
+            fromCurrency: from,
+            toCurrency: to,
+            rate: value,
             createdBy: userId,
           },
           { transaction: tx, returning: false },
@@ -108,6 +115,7 @@ export class CostsService {
       return (await this.toViews([row], tx))[0];
     });
     await this.record(actor, 'cost.added', view, meta);
+    await this.announce(actor, view);
     return view;
   }
 
@@ -123,26 +131,70 @@ export class CostsService {
         transaction: tx,
       });
       if (!row) throw new ApiError(HttpStatus.NOT_FOUND, 'COST_NOT_FOUND');
+      const shipment =
+        row.shipmentId &&
+        (await this.assertTarget(actor, { shipmentId: row.shipmentId }, tx, true));
       await row.update({ archivedAt: archived ? new Date() : null }, { transaction: tx });
+      if (shipment) await this.settle(shipment, tx);
       return (await this.toViews([row], tx))[0];
     });
     await this.record(actor, archived ? 'cost.archived' : 'cost.unarchived', view, meta);
+    await this.announce(actor, view);
     return view;
   }
 
-  /** Owners and admins, the only ones here, may open every shipment. */
-  private async assertTarget(actor: Principal, target: CostTarget, tx: Transaction): Promise<void> {
+  /** The cost in the currency of the shipment's price, since the customer pays it on top. */
+  private async chargeOf(
+    shipment: Shipment,
+    dto: CreateCostDto,
+    rate: ConfirmedRate | null,
+    tx: Transaction,
+  ) {
+    const { currency } = (await this.quotes.totals([shipment], tx)).get(shipment.id)!;
+    const rates = [rate, dto.priceRate].filter((r) => !!r);
+    const amount = convert(dto.amount, dto.currency, currency, rates);
+    if (amount === null) throw new ApiError(HttpStatus.BAD_REQUEST, 'RATE_REQUIRED');
+    return { chargeAmount: amount, chargeCurrency: currency };
+  }
+
+  /** After the first payment a cost changes what is still owed. */
+  private async settle(shipment: Shipment, tx: Transaction): Promise<void> {
+    const invoice = await this.quotes.liveInvoice(shipment.id, tx);
+    if (!invoice) return;
+    const due = await this.quotes.dueOn(invoice, tx);
+    const paid = await this.quotes.paidOn(invoice.id, tx);
+    if (due !== null && paid > due) throw new ApiError(HttpStatus.CONFLICT, 'COST_ALREADY_PAID');
+    await shipment.update({ paymentStatus: paymentStatusOf(paid, due) }, { transaction: tx });
+  }
+
+  private async announce(actor: Principal, { shipmentId }: CostView): Promise<void> {
+    if (shipmentId) await this.bus.emit(actor.tenantId, 'shipment:changed', { shipmentId });
+  }
+
+  /**
+   * Owners and admins, the only ones here, may open every shipment. Returns the shipment, locked
+   * when asked so that no payment is recorded halfway through.
+   */
+  private async assertTarget(
+    actor: Principal,
+    target: CostTarget,
+    tx: Transaction,
+    lock = false,
+  ): Promise<Shipment | null> {
     const { tenantId } = actor;
-    const options = { attributes: ['id'], transaction: tx };
     if ('ticketId' in target) {
       const where = { id: target.ticketId, tenantId };
-      if (!(await this.tickets.findOne({ where, ...options })))
+      if (!(await this.tickets.findOne({ where, attributes: ['id'], transaction: tx })))
         throw new ApiError(HttpStatus.NOT_FOUND, 'TICKET_NOT_FOUND');
-    } else {
-      const where = { id: target.shipmentId, tenantId };
-      if (!(await this.shipments.findOne({ where, ...options })))
-        throw new ApiError(HttpStatus.NOT_FOUND, 'SHIPMENT_NOT_FOUND');
+      return null;
     }
+    const shipment = await this.shipments.findOne({
+      where: { id: target.shipmentId, tenantId },
+      transaction: tx,
+      ...(lock && { lock: tx.LOCK.UPDATE }),
+    });
+    if (!shipment) throw new ApiError(HttpStatus.NOT_FOUND, 'SHIPMENT_NOT_FOUND');
+    return shipment;
   }
 
   private async toViews(rows: Cost[], tx: Transaction): Promise<CostView[]> {

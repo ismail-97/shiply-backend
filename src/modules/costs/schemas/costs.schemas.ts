@@ -10,6 +10,8 @@ export const createCostSchema = z.object({
   currency: z.enum(CURRENCIES),
   /** Needed when the currency is not the company's. */
   rate: rateSchema.nullish(),
+  /** On a shipment priced in a third currency: the rate towards that one. */
+  priceRate: rateSchema.nullish(),
 });
 export type CreateCostDto = z.infer<typeof createCostSchema>;
 

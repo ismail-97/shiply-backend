@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { SequelizeModule } from '@nestjs/sequelize';
 import {
+  Cost,
   Customer,
   Flight,
   Invoice,
@@ -20,6 +21,7 @@ import { QuoteService } from './quote.service.js';
 @Module({
   imports: [
     SequelizeModule.forFeature([
+      Cost,
       Customer,
       Flight,
       Invoice,

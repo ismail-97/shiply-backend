@@ -94,7 +94,8 @@ export type ErrorCode =
   | 'UPLOAD_INCOMPLETE'
   | 'FILE_NOT_SHAREABLE'
   | 'CHAT_FILE_NOT_FOUND'
-  | 'COST_NOT_FOUND';
+  | 'COST_NOT_FOUND'
+  | 'COST_ALREADY_PAID';
 
 export class ApiError extends HttpException {
   constructor(

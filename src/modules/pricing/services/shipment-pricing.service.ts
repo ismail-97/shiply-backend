@@ -6,7 +6,7 @@ import type { Principal } from '../../auth/auth.types.js';
 import { ApiError } from '../../../common/api-error.js';
 import type { ClientMeta } from '../../../common/client-meta.js';
 import { visibleShipments } from '../../../common/permissions/utils/visible-shipments.js';
-import { QuoteService } from '../../../common/pricing/quote.service.js';
+import { QuoteService, priceOf } from '../../../common/pricing/quote.service.js';
 import type { QuoteView } from '../../../common/pricing/quote.types.js';
 import { Shipment } from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
@@ -44,8 +44,7 @@ export class ShipmentPricingService {
         throw new ApiError(HttpStatus.CONFLICT, 'GOODS_CURRENCY_MISMATCH');
       await row.update({ manualPricing: empty ? null : { ...dto, currency } }, { transaction: tx });
       const quote = await this.quotes.quote(row, tx);
-      if (quote.total !== null && quote.total < 0)
-        throw new ApiError(HttpStatus.BAD_REQUEST, 'INVALID_TOTAL');
+      if ((priceOf(quote) ?? 0) < 0) throw new ApiError(HttpStatus.BAD_REQUEST, 'INVALID_TOTAL');
       return quote;
     });
     await this.audit.record({

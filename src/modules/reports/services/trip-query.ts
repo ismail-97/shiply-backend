@@ -42,12 +42,14 @@ export const TRIPS = `
     GROUP BY ticket_id
   ),
   spent AS (
-    -- Money already spent on a shipment counts at once, paid for or not.
+    -- The customer pays these on top of the price: they count as revenue and as a cost, from the
+    -- first payment on, at the same amount. So they never change the profit.
     SELECT l.ticket_id,
       coalesce(sum(CASE WHEN c.currency = :base THEN c.amount
                         WHEN c.base_currency = :base THEN c.base_amount END), 0) AS amount,
       count(*) FILTER (WHERE c.currency <> :base AND c.base_currency <> :base) AS unrated
     FROM costs c
+    JOIN invoiced v ON v.shipment_id = c.shipment_id
     JOIN shipments s ON s.id = c.shipment_id AND s.archived_at IS NULL
     JOIN ticket_legs l ON l.id = s.ticket_leg_id
     WHERE c.tenant_id = :tenantId AND c.archived_at IS NULL
@@ -86,7 +88,7 @@ export const TRIPS = `
       END AS share,
       coalesce(r.shipments, 0) AS shipments,
       coalesce(r.awaiting, 0) AS awaiting,
-      coalesce(r.revenue, 0) AS revenue,
+      coalesce(r.revenue, 0) + coalesce(c.amount, 0) AS revenue,
       coalesce(r.collected, 0) AS collected,
       coalesce(o.amount, 0) AS other_costs,
       coalesce(c.amount, 0) AS shipment_costs,

@@ -35,6 +35,13 @@ export class Cost extends Model {
   @Column(DataType.JSONB)
   rate: ConfirmedRate | null;
 
+  /** On a shipment: what the customer pays for it, in the currency of the shipment's price. */
+  @Column({ field: 'charge_amount', type: DataType.BIGINT })
+  chargeAmount: string | number | null;
+
+  @Column({ field: 'charge_currency', type: DataType.CHAR(3) })
+  chargeCurrency: string | null;
+
   @Column({ field: 'created_by', type: DataType.UUID })
   createdBy: string;
 
