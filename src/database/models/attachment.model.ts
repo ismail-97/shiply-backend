@@ -22,6 +22,10 @@ export class Attachment extends Model {
   @Column({ field: 'ticket_id', type: DataType.UUID })
   ticketId: string | null;
 
+  /** The flight of the ticket it is filed under; set whenever `ticketId` is. */
+  @Column({ field: 'ticket_leg_id', type: DataType.UUID })
+  ticketLegId: string | null;
+
   @Column({ field: 'traveler_id', type: DataType.UUID })
   travelerId: string | null;
 

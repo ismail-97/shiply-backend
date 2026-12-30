@@ -10,27 +10,44 @@ export const FILE_TYPES = ['image/jpeg', 'image/png', 'image/webp', 'application
 const target = {
   targetType: z.enum(ATTACHMENT_TARGETS),
   targetId: z.uuid(),
+  /** Narrows a ticket to one of its flights. A new file without it goes to the first one. */
+  ticketLegId: z.uuid().optional(),
 };
+const legOfTicket = (v: { targetType: string; ticketLegId?: string }) =>
+  v.targetType === 'ticket' || v.ticketLegId === undefined;
 
-export const createAttachmentSchema = z.object({
-  ...target,
-  fileName: z
-    .string()
-    .trim()
-    .min(1)
-    .max(200)
-    // Control characters would end up in the download header.
-    .refine((v) => !/\p{Cc}/u.test(v)),
-  contentType: z.enum(FILE_TYPES),
-  size: z.number().int().min(1).max(MAX_FILE_BYTES),
-  /** Who sent the file in the chat it comes from, and when. Only an import says so. */
-  sentBy: z.string().trim().min(1).max(120).optional(),
-  sentAt: z.iso.datetime({ offset: true }).optional(),
-});
+export const MAX_FILES = 50;
+
+export const createAttachmentSchema = z
+  .object({
+    ...target,
+    fileName: z
+      .string()
+      .trim()
+      .min(1)
+      .max(200)
+      // Control characters would end up in the download header.
+      .refine((v) => !/\p{Cc}/u.test(v)),
+    contentType: z.enum(FILE_TYPES),
+    size: z.number().int().min(1).max(MAX_FILE_BYTES),
+    /** Who sent the file in the chat it comes from, and when. Only an import says so. */
+    sentBy: z.string().trim().min(1).max(120).optional(),
+    sentAt: z.iso.datetime({ offset: true }).optional(),
+  })
+  .refine(legOfTicket);
 export type CreateAttachmentDto = z.infer<typeof createAttachmentSchema>;
 
-export const listAttachmentsQuerySchema = listQuerySchema(['created']).extend(target);
+export const listAttachmentsQuerySchema = listQuerySchema(['created'])
+  .extend(target)
+  .refine(legOfTicket);
 export type ListAttachmentsQuery = z.infer<typeof listAttachmentsQuerySchema>;
+
+/** Files of one ticket, to another of its flights. */
+export const moveAttachmentsSchema = z.object({
+  ids: z.array(z.uuid()).min(1).max(MAX_FILES),
+  ticketLegId: z.uuid(),
+});
+export type MoveAttachmentsDto = z.infer<typeof moveAttachmentsSchema>;
 
 export const MAX_PIECES = 9999;
 

@@ -217,6 +217,66 @@ describe('goods bought and resold (e2e)', () => {
     expect(rate).toMatchObject({ from: 'TRY', to: 'EGP', rate: 1.2 });
   });
 
+  it('lists every shipment with the total of its price page', async () => {
+    const c = await company();
+    const { customerId, ticketLegId } = c.shipment;
+    const items = [{ categoryId: c.category.id, quantity: 1, weightKg: 3 }];
+    const goods = { currency: 'EGP', lines: [tenBiscuits(c.biscuit.id)] };
+    const add = async (name: string, body: object) => {
+      const customer = await post(c.token, '/customers', { name });
+      return post(c.token, '/shipments', { customerId: customer.id, ticketLegId, ...body });
+    };
+    const both = await post(c.token, '/shipments', { ...c.shipment, items, goods });
+    const byKg = await add('Kg', { items });
+    const dollars = await add('Goods', { goods: { ...goods, currency: 'USD' } });
+    const unpriced = await add('No price', { items, goods: { ...goods, currency: 'USD' } });
+    const discounted = await add('Discount', { items });
+    await put(c.token, `/shipments/${discounted.id}/pricing`, {
+      adjustments: [{ label: 'Discount', amount: -100 }],
+    });
+    // A list of their own, whose newest version counts; the default still covers the others.
+    const own = await add('Own list', { items });
+    const list = await post(c.token, '/price-lists', { name: 'Own', currency: 'TRY' });
+    for (const [effectiveFrom, amount] of [
+      ['2020-01-01', 100],
+      ['2021-01-01', 700],
+      ['2999-01-01', 900],
+    ])
+      await post(c.token, `/price-lists/${list.id}/versions`, {
+        effectiveFrom,
+        items: [{ categoryId: null, unit: 'kg', amount }],
+      });
+    await put(c.token, `/price-lists/customers/${own.customer.id}`, { priceListId: list.id });
+    const paid = await add('Paid', { items });
+    await post(c.token, `/shipments/${paid.id}/payments`, {
+      amount: 1_500,
+      currency: 'EGP',
+      paidOn: '2026-12-01',
+    });
+    await post(c.token, `/price-lists/${c.list.id}/versions`, {
+      effectiveFrom: '2021-01-01',
+      items: [{ categoryId: null, unit: 'kg', amount: 600 }],
+    });
+
+    const { items: rows } = await get(c.token, '/shipments?limit=100');
+    const prices = new Map<string, unknown>(
+      rows.map((r: { id: string; price: unknown }) => [r.id, r.price]),
+    );
+    expect(prices.get(both.id)).toEqual({ currency: 'EGP', total: 21_800 });
+    expect(prices.get(byKg.id)).toEqual({ currency: 'EGP', total: 1_800 });
+    expect(prices.get(dollars.id)).toEqual({ currency: 'USD', total: 20_000 });
+    expect(prices.get(unpriced.id)).toEqual({ currency: 'USD', total: null });
+    expect(prices.get(discounted.id)).toEqual({ currency: 'EGP', total: 1_700 });
+    expect(prices.get(own.id)).toEqual({ currency: 'TRY', total: 2_100 });
+    // Frozen by its payment before the price went up.
+    expect(prices.get(paid.id)).toEqual({ currency: 'EGP', total: 1_500 });
+    for (const r of rows) {
+      const { currency, total } = await get(c.token, `/shipments/${r.id}/price`);
+      expect(prices.get(r.id)).toEqual({ currency, total });
+    }
+    expect(customerId).toBe(both.customer.id);
+  });
+
   it('needs a rate for a cost in another currency', async () => {
     const c = await company();
     const line = { ...tenBiscuits(c.biscuit.id), cost: { amount: 1_000, currency: 'TRY' } };

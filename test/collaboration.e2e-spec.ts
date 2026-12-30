@@ -283,6 +283,145 @@ describe('attachments, chat and realtime (e2e)', () => {
       await post(other.token, '/attachments', file('shipment', c.shipment.id), 404);
     });
 
+    describe('files of a ticket', () => {
+      /** The company's ticket with a flight back, which leaves before nothing else on it. */
+      async function roundTrip() {
+        const c = await company();
+        const [out] = c.ticket.legs;
+        const airline = await post(c.token, '/airlines', { name: `Air ${uniq()}` });
+        const back = await post(c.token, '/flights', {
+          airlineId: airline.id,
+          flightNumber: 'TK691',
+          originCountry: 'EG',
+          originCity: 'Cairo',
+          destinationCountry: 'TR',
+          destinationCity: 'Istanbul',
+          departsAt: '2030-03-20T14:30',
+          arrivesAt: '2030-03-20T15:45',
+        });
+        // Listed first, so only the departure can tell which one is first.
+        const legs = [{ flightId: back.id }, { id: out.id, flightId: out.flight.id }];
+        const ticket = await patch(c.token, `/tickets/${c.ticket.id}`, { legs });
+        const [first, second] = (ticket.legs as { id: string }[]).map((l) => l.id);
+        const target = `targetType=ticket&targetId=${c.ticket.id}`;
+        const filesOf = async (legId?: string) =>
+          (
+            await get(
+              c.token,
+              `/attachments?${target}${legId ? `&ticketLegId=${legId}` : ''}&limit=100`,
+            )
+          ).items.map((f: { id: string }) => f.id) as string[];
+        const add = async (ticketLegId?: string) => {
+          const body = file('ticket', c.ticket.id, { ticketLegId });
+          const { id } = await post(c.token, '/attachments', body);
+          storage.put(1234);
+          await post(c.token, `/attachments/${id}/complete`, {}, 200);
+          return id as string;
+        };
+        return { ...c, first, second, out, back, filesOf, add };
+      }
+
+      it('are kept per flight, and can move to the other one', async () => {
+        const c = await roundTrip();
+        const a = await c.add();
+        const b = await c.add();
+        const d = await c.add(c.second);
+        expect((await c.filesOf(c.first)).sort()).toEqual([a, b].sort());
+        expect(await c.filesOf(c.second)).toEqual([d]);
+        expect(await c.filesOf()).toHaveLength(3);
+
+        const editor = await editorOf(c);
+        await post(editor, '/attachments/move', { ids: [a, d], ticketLegId: c.second }, 204);
+        expect(await c.filesOf(c.first)).toEqual([b]);
+        expect((await c.filesOf(c.second)).sort()).toEqual([a, d].sort());
+        expect((await get(c.token, `/attachments/${a}/url`)).url).toBeTruthy();
+      });
+
+      it('stay within their ticket', async () => {
+        const c = await roundTrip();
+        const other = await company();
+        const mine = await c.add();
+        const onShipment = await upload(c.token, 'shipment', c.shipment.id);
+        const strange = other.ticket.legs[0].id as string;
+        const move = (token: string, ids: string[], ticketLegId: string) =>
+          post(token, '/attachments/move', { ids, ticketLegId }, 404);
+        await move(c.token, [mine], strange);
+        await move(other.token, [mine], strange);
+        // One wrong file, and nothing moves.
+        await move(c.token, [mine, onShipment], c.second);
+        await move(await customerOf(c), [mine], c.second).catch(() => undefined);
+        expect(await c.filesOf(c.first)).toEqual([mine]);
+
+        // Another ticket of the same company.
+        const traveler = await post(c.token, '/travelers', { name: 'Omar' });
+        const ticket = await post(c.token, '/tickets', {
+          travelerId: traveler.id,
+          legs: [{ flightId: c.back.id }],
+        });
+        await move(c.token, [mine], ticket.legs[0].id);
+        const wrongLeg = file('ticket', c.ticket.id, { ticketLegId: ticket.legs[0].id });
+        await post(c.token, '/attachments', wrongLeg, 404);
+        const notTicket = file('shipment', c.shipment.id, { ticketLegId: c.first });
+        await post(c.token, '/attachments', notTicket, 400);
+      });
+
+      it('go to the remaining flight when theirs is taken off the ticket', async () => {
+        const c = await roundTrip();
+        const kept = await c.add(c.first);
+        const moved = await c.add(c.second);
+        // Started and never finished: it must not stand in the way.
+        await post(c.token, '/attachments', file('ticket', c.ticket.id, { ticketLegId: c.second }));
+        const legs = [{ id: c.first, flightId: c.out.flight.id }];
+        await patch(c.token, `/tickets/${c.ticket.id}`, { legs });
+        expect((await c.filesOf(c.first)).sort()).toEqual([kept, moved].sort());
+      });
+
+      it('are limited to 50 on each flight', async () => {
+        const c = await roundTrip();
+        const fill = (legId: string, count: number) =>
+          owner.query(
+            `INSERT INTO attachments (tenant_id, target_type, ticket_id, ticket_leg_id, file_name,
+                                      content_type, size, storage_key, uploaded_at, created_by)
+             SELECT l.tenant_id, 'ticket', l.ticket_id, l.id, 'x.jpg', 'image/jpeg', 1,
+                    gen_random_uuid()::text, now(), m.user_id
+               FROM ticket_legs l
+               JOIN memberships m ON m.tenant_id = l.tenant_id AND m.role = 'owner'
+               CROSS JOIN generate_series(1, :count)
+              WHERE l.id = :legId`,
+            { replacements: { legId, count } },
+          );
+        const one = await c.add(c.first);
+        await fill(c.second, 50);
+        const refused = await post(
+          c.token,
+          '/attachments/move',
+          { ids: [one], ticketLegId: c.second },
+          409,
+        );
+        expect(refused.code).toBe('TOO_MANY_FILES');
+        const body = file('ticket', c.ticket.id, { ticketLegId: c.second });
+        expect((await post(c.token, '/attachments', body, 409)).code).toBe('TOO_MANY_FILES');
+        await c.add(c.first);
+        // Taking the flight off would put 52 on the other.
+        const legs = [{ id: c.first, flightId: c.out.flight.id }];
+        await patch(c.token, `/tickets/${c.ticket.id}`, { legs }, 409);
+        expect(await c.filesOf(c.second)).toHaveLength(50);
+      });
+
+      it('from before flights had their own go to the first flight', async () => {
+        const c = await roundTrip();
+        const id = await c.add(c.second);
+        const migration = await import(
+          // @ts-expect-error A plain JavaScript file without types.
+          '../src/database/migrations/025_ticket_leg_files.js'
+        );
+        await migration.down({ sequelize: owner });
+        await migration.up({ sequelize: owner });
+        expect(await c.filesOf(c.first)).toEqual([id]);
+        expect(await c.filesOf(c.second)).toEqual([]);
+      });
+    });
+
     it('counts the pieces a picture shows, and clears the count', async () => {
       const c = await company();
       const editor = await editorOf(c);

@@ -5,6 +5,7 @@ import {
   Payment,
   Shipment,
   Ticket,
+  TicketLeg,
   Traveler,
   User,
 } from '../../database/models/index.js';
@@ -16,7 +17,7 @@ import { AttachmentsService } from './services/attachments.service.js';
 @Module({
   imports: [
     ShipmentsModule,
-    SequelizeModule.forFeature([Attachment, Shipment, Ticket, Traveler, Payment, User]),
+    SequelizeModule.forFeature([Attachment, Shipment, Ticket, TicketLeg, Traveler, Payment, User]),
   ],
   controllers: [AttachmentsController, PortalFilesController],
   providers: [AttachmentsService],

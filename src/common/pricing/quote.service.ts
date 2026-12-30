@@ -20,7 +20,7 @@ import {
 } from '../../database/models/index.js';
 import { lineAmount } from '../money/money.js';
 import { matchPrice, type Route } from './match-price.js';
-import type { QuoteLine, QuoteView } from './quote.types.js';
+import type { QuoteLine, QuoteTotal, QuoteView } from './quote.types.js';
 
 /** Without a customer only the company's default list applies. */
 type PricedFor = Pick<Shipment, 'tenantId'> & { customerId?: string };
@@ -53,7 +53,27 @@ export class QuoteService {
 
   async quote(shipment: Shipment, tx: Transaction): Promise<QuoteView> {
     const invoice = await this.liveInvoice(shipment.id, tx);
-    return invoice ? this.frozen(shipment, invoice, tx) : this.live(shipment, tx);
+    if (invoice) return this.frozen(shipment, invoice, tx);
+    return (await this.live([shipment], tx)).get(shipment.id)!;
+  }
+
+  /** The totals `quote` gives, for a list of shipments of one company. */
+  async totals(shipments: Shipment[], tx: Transaction): Promise<Map<string, QuoteTotal>> {
+    const invoices = await this.invoices.findAll({
+      where: { shipmentId: shipments.map((s) => s.id), voidedAt: null },
+      attributes: ['shipmentId', 'currency', 'total'],
+      transaction: tx,
+    });
+    const totals = new Map<string, QuoteTotal>(
+      invoices.map((i) => [
+        i.shipmentId,
+        { currency: i.currency, locked: true, total: Number(i.total) },
+      ]),
+    );
+    const open = shipments.filter((s) => !totals.has(s.id));
+    for (const [id, { currency, total }] of await this.live(open, tx))
+      totals.set(id, { currency, locked: false, total });
+    return totals;
   }
 
   /** What a customer's shipments are priced in by default, and the company's own currency. */
@@ -61,9 +81,10 @@ export class QuoteService {
     customer: PricedFor,
     tx: Transaction,
   ): Promise<{ currency: string; baseCurrency: string }> {
-    const [list] = await this.applicableLists(customer, tx);
-    const baseCurrency = await this.baseOf(customer.tenantId, tx);
-    return { currency: list?.currency ?? baseCurrency, baseCurrency };
+    const { tenantId, customerId } = customer;
+    const lists = await this.applicableLists(tenantId, [customerId], tx);
+    const baseCurrency = await this.baseOf(tenantId, tx);
+    return { currency: lists.get(customerId)![0]?.currency ?? baseCurrency, baseCurrency };
   }
 
   /** Sum of what live payments settle on an invoice. */
@@ -111,28 +132,54 @@ export class QuoteService {
     };
   }
 
-  private async live(shipment: Shipment, tx: Transaction): Promise<QuoteView> {
+  /** Prices any number of one company's shipments with the same few queries. */
+  private async live(shipments: Shipment[], tx: Transaction): Promise<Map<string, QuoteView>> {
+    if (shipments.length === 0) return new Map();
+    const { tenantId } = shipments[0];
+    const ids = shipments.map((s) => s.id);
     const items = await this.items.findAll({
-      where: { shipmentId: shipment.id },
+      where: { shipmentId: ids },
       include: [Category],
       order: [['position', 'ASC']],
       transaction: tx,
     });
-    const manual = shipment.manualPricing;
-    const lists = await this.applicableLists(shipment, tx);
-    const currency =
-      manual?.currency ??
-      shipment.goodsCurrency ??
-      lists[0]?.currency ??
-      (await this.baseOf(shipment.tenantId, tx));
-    const books = await this.currentPrices(
-      lists.filter((l) => l.currency === currency),
+    const goods = await this.goodsLines(ids, tx);
+    const listsOf = await this.applicableLists(
+      tenantId,
+      shipments.map((s) => s.customerId),
       tx,
     );
-    const route = await this.routeOf(shipment.ticketLegId, tx);
+    const books = await this.currentPrices([...new Set([...listsOf.values()].flat())], tx);
+    const routes = await this.routesOf(
+      shipments.map((s) => s.ticketLegId),
+      tx,
+    );
+    const base = await this.baseOf(tenantId, tx);
 
-    const itemLines = items.map((i): QuoteLine => {
-      const override = manual?.overrides.find((o) => o.categoryId === i.categoryId);
+    return new Map(
+      shipments.map((s) => {
+        const lists = listsOf.get(s.customerId)!;
+        const currency = s.manualPricing?.currency ?? s.goodsCurrency ?? lists[0]?.currency ?? base;
+        const usable = lists.filter((l) => l.currency === currency);
+        const own = items.filter((i) => i.shipmentId === s.id);
+        const prices = usable.map((l) => books.get(l.id) ?? []);
+        const lines = [
+          ...this.itemLines(s, own, prices, routes.get(s.ticketLegId)!),
+          ...(goods.get(s.id) ?? []),
+        ];
+        return [s.id, this.liveView(s, currency, lines)];
+      }),
+    );
+  }
+
+  private itemLines(
+    shipment: Shipment,
+    items: ShipmentItem[],
+    books: PriceListItem[][],
+    route: Route,
+  ): QuoteLine[] {
+    return items.map((i) => {
+      const override = shipment.manualPricing?.overrides.find((o) => o.categoryId === i.categoryId);
       const price = override ?? matchPrice(books, i.categoryId, route);
       const unitAmount = price ? Number(price.amount) : null;
       return {
@@ -148,8 +195,10 @@ export class QuoteService {
         manual: !!override,
       };
     });
-    const lines = [...itemLines, ...(await this.goodsLines(shipment.id, tx))];
-    const adjustments = manual?.adjustments ?? [];
+  }
+
+  private liveView(shipment: Shipment, currency: string, lines: QuoteLine[]): QuoteView {
+    const adjustments = shipment.manualPricing?.adjustments ?? [];
     const complete = lines.every((l) => l.amount !== null);
     const total = complete
       ? [...lines.map((l) => l.amount!), ...adjustments.map((a) => a.amount)].reduce(
@@ -170,77 +219,99 @@ export class QuoteService {
     };
   }
 
-  private async goodsLines(shipmentId: string, tx: Transaction): Promise<QuoteLine[]> {
+  private async goodsLines(ids: string[], tx: Transaction): Promise<Map<string, QuoteLine[]>> {
     const rows = await this.goods.findAll({
-      where: { shipmentId },
+      where: { shipmentId: ids },
       include: [{ model: Product, attributes: ['name'] }],
       order: [['position', 'ASC']],
       transaction: tx,
     });
-    return rows.map((g) => ({
-      kind: 'goods',
-      categoryId: null,
-      categoryName: g.product.name,
-      description: null,
-      quantity: g.quantity,
-      weightKg: g.weightKg === null ? null : Number(g.weightKg),
-      unit: 'unit',
-      unitAmount: Number(g.priceAmount),
-      amount: Number(g.priceAmount) * g.quantity,
-      manual: false,
-    }));
+    const lines = new Map<string, QuoteLine[]>();
+    for (const g of rows)
+      lines.set(g.shipmentId, [
+        ...(lines.get(g.shipmentId) ?? []),
+        {
+          kind: 'goods',
+          categoryId: null,
+          categoryName: g.product.name,
+          description: null,
+          quantity: g.quantity,
+          weightKg: g.weightKg === null ? null : Number(g.weightKg),
+          unit: 'unit',
+          unitAmount: Number(g.priceAmount),
+          amount: Number(g.priceAmount) * g.quantity,
+          manual: false,
+        },
+      ]);
+    return lines;
   }
 
   private async baseOf(tenantId: string, tx: Transaction): Promise<string> {
     return (await this.tenants.findByPk(tenantId, { transaction: tx }))!.baseCurrency;
   }
 
-  /** The customer's own list first, then the company's default. */
-  private async applicableLists(shipment: PricedFor, tx: Transaction): Promise<PriceList[]> {
-    const customer =
-      shipment.customerId &&
-      (await this.customers.findByPk(shipment.customerId, { transaction: tx }));
-    const rows = await this.lists.findAll({
-      where: {
-        tenantId: shipment.tenantId,
-        archivedAt: null,
-        [Op.or]: [
-          { isDefault: true },
-          ...(customer && customer.priceListId ? [{ id: customer.priceListId }] : []),
-        ],
-      },
+  /** For each customer their own list first, then the company's default. */
+  private async applicableLists<C extends string | undefined>(
+    tenantId: string,
+    customerIds: C[],
+    tx: Transaction,
+  ): Promise<Map<C, PriceList[]>> {
+    const customers = await this.customers.findAll({
+      where: { id: customerIds.filter((id) => id !== undefined) },
+      attributes: ['id', 'priceListId'],
       transaction: tx,
     });
-    const own = rows.find((l) => customer && l.id === customer.priceListId);
-    const fallback = rows.find((l) => l.isDefault && l.id !== own?.id);
-    return [own, fallback].filter((l) => l !== undefined);
+    const listOf = new Map(customers.map((c) => [c.id, c.priceListId]));
+    const own = [...listOf.values()].filter((id) => id !== null);
+    const rows = await this.lists.findAll({
+      where: { tenantId, archivedAt: null, [Op.or]: [{ isDefault: true }, { id: own }] },
+      transaction: tx,
+    });
+    const fallback = rows.find((l) => l.isDefault);
+    return new Map(
+      customerIds.map((id) => {
+        const theirs = id && rows.find((l) => l.id === listOf.get(id));
+        return [id, [...new Set([theirs || undefined, fallback])].filter((l) => l !== undefined)];
+      }),
+    );
   }
 
-  /** The items of each list's version in force today, in the order the lists were given. */
-  private async currentPrices(lists: PriceList[], tx: Transaction): Promise<PriceListItem[][]> {
-    const books: PriceListItem[][] = [];
-    for (const list of lists) {
-      const version = await this.versions.findOne({
-        where: { priceListId: list.id, effectiveFrom: { [Op.lte]: today() } },
-        order: [
-          ['effectiveFrom', 'DESC'],
-          ['createdAt', 'DESC'],
-        ],
-        transaction: tx,
-      });
-      if (version)
-        books.push(
-          await this.prices.findAll({ where: { versionId: version.id }, transaction: tx }),
-        );
-    }
-    return books;
+  /** The items of each list's version in force today, by list. */
+  private async currentPrices(
+    lists: PriceList[],
+    tx: Transaction,
+  ): Promise<Map<string, PriceListItem[]>> {
+    const versions = await this.versions.findAll({
+      where: { priceListId: lists.map((l) => l.id), effectiveFrom: { [Op.lte]: today() } },
+      attributes: ['id', 'priceListId'],
+      order: [
+        ['effectiveFrom', 'DESC'],
+        ['createdAt', 'DESC'],
+      ],
+      transaction: tx,
+    });
+    const newest = new Map<string, string>();
+    for (const v of versions) if (!newest.has(v.priceListId)) newest.set(v.priceListId, v.id);
+    const prices = await this.prices.findAll({
+      where: { versionId: [...newest.values()] },
+      transaction: tx,
+    });
+    return new Map(
+      [...newest].map(([listId, id]) => [listId, prices.filter((p) => p.versionId === id)]),
+    );
   }
 
-  private async routeOf(ticketLegId: string, tx: Transaction): Promise<Route> {
-    const leg = await this.legs.findByPk(ticketLegId, { include: [Flight], transaction: tx });
-    return {
-      origin: leg!.flight.originCountry,
-      destination: leg!.flight.destinationCountry,
-    };
+  private async routesOf(legIds: string[], tx: Transaction): Promise<Map<string, Route>> {
+    const legs = await this.legs.findAll({
+      where: { id: legIds },
+      include: [Flight],
+      transaction: tx,
+    });
+    return new Map(
+      legs.map((l) => [
+        l.id,
+        { origin: l.flight.originCountry, destination: l.flight.destinationCountry },
+      ]),
+    );
   }
 }

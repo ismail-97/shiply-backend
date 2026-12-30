@@ -22,11 +22,13 @@ import {
   createAttachmentSchema,
   finishReplacementSchema,
   listAttachmentsQuerySchema,
+  moveAttachmentsSchema,
   startReplacementSchema,
   updateAttachmentSchema,
   type CreateAttachmentDto,
   type FinishReplacementDto,
   type ListAttachmentsQuery,
+  type MoveAttachmentsDto,
   type StartReplacementDto,
   type UpdateAttachmentDto,
 } from '../schemas/attachments.schemas.js';
@@ -66,6 +68,17 @@ export class AttachmentsController {
     @Body({ schema: createAttachmentSchema }) dto: CreateAttachmentDto,
   ) {
     return this.service.create(user, dto);
+  }
+
+  @Can(AccessPolicy, 'operate')
+  @Post('move')
+  @HttpCode(204)
+  move(
+    @CurrentUser() user: Principal,
+    @Body({ schema: moveAttachmentsSchema }) dto: MoveAttachmentsDto,
+    @Req() req: Request,
+  ) {
+    return this.service.move(user, dto, clientMeta(req));
   }
 
   @Can(AccessPolicy, 'operate')

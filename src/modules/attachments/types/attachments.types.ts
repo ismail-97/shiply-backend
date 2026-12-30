@@ -13,6 +13,8 @@ export interface PortalFileView {
 export interface AttachmentView extends PortalFileView {
   targetType: AttachmentTarget;
   targetId: string;
+  /** Set for files of a ticket. */
+  ticketLegId: string | null;
   shared: boolean;
   pieces: number | null;
   createdBy: string;

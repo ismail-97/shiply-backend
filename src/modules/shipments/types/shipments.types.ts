@@ -97,6 +97,8 @@ export interface ShipmentView {
   items: ShipmentItemView[];
   goods: ShipmentGoodsView[];
   goodsCurrency: string | null;
+  /** What the customer owes for all of it, in minor units; `total` is null while a price is missing. */
+  price: { currency: string; total: number | null };
   weightKg: number;
   createdAt: Date;
   archivedAt: Date | null;

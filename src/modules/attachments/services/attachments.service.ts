@@ -13,9 +13,11 @@ import { formatLocalTime } from '../../../common/travel/local-time.js';
 import { roleAllows } from '../../../common/permissions/utils/role-allows.js';
 import {
   Attachment,
+  Flight,
   Payment,
   Shipment,
   Ticket,
+  TicketLeg,
   Traveler,
   User,
   type AttachmentTarget,
@@ -24,13 +26,15 @@ import { TenantDb } from '../../../database/tenant-db.service.js';
 import type { ListShipmentsQuery } from '../../shipments/schemas/shipments.schemas.js';
 import { ShipmentsService } from '../../shipments/services/shipments.service.js';
 import { StorageService } from '../../storage/storage.service.js';
-import type {
-  CreateAttachmentDto,
-  FinishReplacementDto,
-  StartReplacementDto,
-  UpdateAttachmentDto,
-  ListAttachmentsQuery,
-  PortalFilesQuery,
+import {
+  MAX_FILES,
+  type CreateAttachmentDto,
+  type FinishReplacementDto,
+  type MoveAttachmentsDto,
+  type StartReplacementDto,
+  type UpdateAttachmentDto,
+  type ListAttachmentsQuery,
+  type PortalFilesQuery,
 } from '../schemas/attachments.schemas.js';
 import type {
   AttachmentView,
@@ -39,7 +43,6 @@ import type {
 } from '../types/attachments.types.js';
 import { nameForType } from '../utils/name-for-type.js';
 
-const MAX_PER_TARGET = 50;
 /** Long enough for a list on screen to finish loading its images. */
 const PREVIEW_SECONDS = 300;
 
@@ -62,13 +65,14 @@ export class AttachmentsService {
     @InjectModel(Attachment) private readonly attachments: typeof Attachment,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
     @InjectModel(Ticket) private readonly tickets: typeof Ticket,
+    @InjectModel(TicketLeg) private readonly legs: typeof TicketLeg,
     @InjectModel(Traveler) private readonly travelers: typeof Traveler,
     @InjectModel(Payment) private readonly payments: typeof Payment,
     @InjectModel(User) private readonly users: typeof User,
   ) {}
 
   list(actor: Principal, query: ListAttachmentsQuery): Promise<Paginated<AttachmentView>> {
-    const { targetType, targetId } = query;
+    const { targetType, targetId, ticketLegId } = query;
     this.assertAllowed(actor, targetType);
     return this.run(actor, async (tx) => {
       await this.assertOwnerExists(actor, targetType, targetId, tx);
@@ -76,6 +80,7 @@ export class AttachmentsService {
         where: {
           tenantId: actor.tenantId,
           [`${targetType}Id`]: targetId,
+          ...(ticketLegId && { ticketLegId }),
           uploadedAt: { [Op.ne]: null },
           archivedAt: null,
         },
@@ -93,7 +98,7 @@ export class AttachmentsService {
   ): Promise<Paginated<ShipmentPicturesView>> {
     return this.run(actor, async (tx) => {
       const page = await this.shipmentLists.withPictures(actor, query, tx);
-      // A record holds at most MAX_PER_TARGET files, so a page of shipments bounds these.
+      // A record holds at most MAX_FILES files, so a page of shipments bounds these.
       const rows = await this.attachments.findAll({
         where: {
           tenantId: actor.tenantId,
@@ -135,21 +140,17 @@ export class AttachmentsService {
     const row = await this.run(actor, async (tx) => {
       const { tenantId } = actor;
       await this.assertOwnerExists(actor, targetType, targetId, tx);
-      const held = await this.attachments.count({
-        where: {
-          tenantId,
-          [`${targetType}Id`]: targetId,
-          uploadedAt: { [Op.ne]: null },
-          archivedAt: null,
-        },
-        transaction: tx,
-      });
-      if (held >= MAX_PER_TARGET) throw new ApiError(HttpStatus.CONFLICT, 'TOO_MANY_FILES');
+      const ticketLegId =
+        targetType === 'ticket' ? await this.legOf(actor, targetId, dto.ticketLegId, tx) : null;
+      const owner = ticketLegId ? { ticketLegId } : { [`${targetType}Id`]: targetId };
+      if ((await this.held(actor, owner, tx)) >= MAX_FILES)
+        throw new ApiError(HttpStatus.CONFLICT, 'TOO_MANY_FILES');
       return this.attachments.create(
         {
           tenantId,
           targetType,
           [`${targetType}Id`]: targetId,
+          ticketLegId,
           fileName,
           contentType,
           size,
@@ -207,6 +208,44 @@ export class AttachmentsService {
       await this.record(actor, shared ? 'attachment.shared' : 'attachment.unshared', row, meta);
     if (pieces !== undefined) await this.record(actor, 'attachment.pieces_set', row, meta);
     return view;
+  }
+
+  /** Files a ticket's files under another of its flights. All of them, or none. */
+  async move(actor: Principal, dto: MoveAttachmentsDto, meta: ClientMeta): Promise<void> {
+    const ids = [...new Set(dto.ids)];
+    const { ticketLegId } = dto;
+    this.assertAllowed(actor, 'ticket');
+    const moved = await this.run(actor, async (tx) => {
+      const { tenantId } = actor;
+      // The lock lets moves to one flight count its files one after the other.
+      const leg = await this.legs.findOne({
+        where: { id: ticketLegId, tenantId },
+        transaction: tx,
+        lock: true,
+      });
+      if (!leg) throw new ApiError(HttpStatus.NOT_FOUND, 'LEG_NOT_FOUND');
+      const rows = await this.attachments.findAll({
+        where: {
+          id: ids,
+          tenantId,
+          ticketId: leg.ticketId,
+          uploadedAt: { [Op.ne]: null },
+          archivedAt: null,
+        },
+        transaction: tx,
+      });
+      if (rows.length !== ids.length)
+        throw new ApiError(HttpStatus.NOT_FOUND, 'ATTACHMENT_NOT_FOUND');
+      const coming = rows.filter((r) => r.ticketLegId !== ticketLegId);
+      if ((await this.held(actor, { ticketLegId }, tx)) + coming.length > MAX_FILES)
+        throw new ApiError(HttpStatus.CONFLICT, 'TOO_MANY_FILES');
+      await this.attachments.update(
+        { ticketLegId },
+        { where: { id: coming.map((r) => r.id), tenantId }, transaction: tx },
+      );
+      return coming;
+    });
+    for (const row of moved) await this.record(actor, 'attachment.moved', row, meta);
   }
 
   /** Hands out an upload URL for an edited copy; the picture changes once `finishReplacement` sees it. */
@@ -322,6 +361,39 @@ export class AttachmentsService {
     if (!own) throw new ApiError(HttpStatus.NOT_FOUND, 'SHIPMENT_NOT_FOUND');
   }
 
+  /** How many files count towards the limit. */
+  private held(actor: Principal, owner: Record<string, string>, tx: Transaction): Promise<number> {
+    return this.attachments.count({
+      where: {
+        tenantId: actor.tenantId,
+        ...owner,
+        uploadedAt: { [Op.ne]: null },
+        archivedAt: null,
+      },
+      transaction: tx,
+    });
+  }
+
+  /** The named flight of the ticket, or its first one. */
+  private async legOf(
+    actor: Principal,
+    ticketId: string,
+    legId: string | undefined,
+    tx: Transaction,
+  ): Promise<string> {
+    const leg = await this.legs.findOne({
+      where: { ticketId, tenantId: actor.tenantId, ...(legId && { id: legId }) },
+      include: [{ model: Flight, attributes: ['departsAt'], required: true }],
+      order: [
+        [{ model: Flight, as: 'flight' }, 'departsAt', 'ASC'],
+        ['id', 'ASC'],
+      ],
+      transaction: tx,
+    });
+    if (!leg) throw new ApiError(HttpStatus.NOT_FOUND, 'LEG_NOT_FOUND');
+    return leg.id;
+  }
+
   /** A shipment the caller is not assigned to counts as missing. */
   private async ownerExists(
     actor: Principal,
@@ -414,6 +486,7 @@ export class AttachmentsService {
         ...(await this.fileOf(r)),
         targetType: r.targetType,
         targetId: (r.shipmentId ?? r.ticketId ?? r.travelerId ?? r.paymentId)!,
+        ticketLegId: r.ticketLegId,
         shared: r.shared,
         pieces: r.pieces,
         createdBy: nameOf.get(r.createdBy)!,

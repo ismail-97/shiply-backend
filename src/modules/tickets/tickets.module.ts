@@ -1,6 +1,7 @@
 import { Module } from '@nestjs/common';
 import { SequelizeModule } from '@nestjs/sequelize';
 import {
+  Attachment,
   BaggageType,
   ExchangeRate,
   Flight,
@@ -19,6 +20,7 @@ import { TicketsService } from './services/tickets.service.js';
 @Module({
   imports: [
     SequelizeModule.forFeature([
+      Attachment,
       Ticket,
       TicketLeg,
       TicketLegBaggage,

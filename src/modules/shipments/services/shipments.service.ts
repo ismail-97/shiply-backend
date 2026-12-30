@@ -30,7 +30,6 @@ import {
   CustomerAddress,
   CustomerPhone,
   Flight,
-  Invoice,
   Shipment,
   ShipmentItem,
   ShipmentStatusHistory,
@@ -90,7 +89,6 @@ export class ShipmentsService extends ArchivableCrudService<
     @InjectModel(CustomerAddress) private readonly addresses: typeof CustomerAddress,
     @InjectModel(CustomerPhone) private readonly phones: typeof CustomerPhone,
     @InjectModel(Category) private readonly categories: typeof Category,
-    @InjectModel(Invoice) private readonly invoices: typeof Invoice,
   ) {
     super(db, audit, model);
   }
@@ -317,7 +315,7 @@ export class ShipmentsService extends ArchivableCrudService<
 
   protected async toViews(rows: Shipment[], tx: Transaction): Promise<ShipmentView[]> {
     if (rows.length === 0) return [];
-    const [customers, items, legs, invoices, assignees, goods] = await Promise.all([
+    const [customers, items, legs, prices, assignees, goods] = await Promise.all([
       this.customers.findAll({
         where: { id: rows.map((r) => r.customerId) },
         attributes: ['id', 'name'],
@@ -333,11 +331,7 @@ export class ShipmentsService extends ArchivableCrudService<
         rows.map((r) => r.ticketLegId),
         tx,
       ),
-      this.invoices.findAll({
-        where: { shipmentId: rows.map((r) => r.id), voidedAt: null },
-        attributes: ['shipmentId'],
-        transaction: tx,
-      }),
+      this.quotes.totals(rows, tx),
       this.assignees.ofShipments(
         rows.map((r) => r.id),
         tx,
@@ -347,18 +341,18 @@ export class ShipmentsService extends ArchivableCrudService<
         tx,
       ),
     ]);
-    const locked = new Set(invoices.map((i) => i.shipmentId));
     const nameOf = new Map(customers.map((c) => [c.id, c.name]));
 
     return rows.map((r) => {
       const own = items.filter((i) => i.shipmentId === r.id);
       const ownGoods = goods.get(r.id) ?? [];
+      const { locked, currency, total } = prices.get(r.id)!;
       return {
         id: r.id,
         number: r.number,
         status: r.status,
         paymentStatus: r.paymentStatus,
-        priceLocked: locked.has(r.id),
+        priceLocked: locked,
         customer: { id: r.customerId, name: nameOf.get(r.customerId)! },
         leg: legs.get(r.ticketLegId)!,
         assignees: assignees.get(r.id) ?? [],
@@ -380,6 +374,7 @@ export class ShipmentsService extends ArchivableCrudService<
         })),
         goods: ownGoods,
         goodsCurrency: r.goodsCurrency ?? null,
+        price: { currency, total },
         weightKg: sumKg([...own, ...ownGoods].map((i) => i.weightKg ?? 0)),
         createdAt: r.createdAt,
         archivedAt: r.archivedAt,

@@ -72,6 +72,7 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Freezing**: the first payment creates a numbered invoice. Items, weights, customer and price are then fixed (`SHIPMENT_PRICE_LOCKED`); the leg can still change. A shipment with payments cannot be archived.
 - **Payments**: any supported currency. The person confirms a rate towards the invoice currency and the base currency; nothing is applied unasked, and confirmed rates are remembered as suggestions. A converted payment within 0.5% over the balance settles it; beyond that it is rejected (`OVERPAYMENT`).
 - **Voiding**: payments are voided with a reason, never deleted. When none is left the invoice is voided and the price unlocks.
+- **On lists**: `GET /shipments` gives each shipment's `price`, the same total as its price page (items, goods, discounts and fees); null while something has no price.
 - **Status**: `payment_status` is derived from live payments.
 - **Access**: owner and admin manage lists and payments. Editors and the customer see a shipment's lines, total, paid and balance.
 - **Deferred**: converting ticket costs to the base currency moves to phase 7, where profit needs it.
@@ -93,6 +94,7 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 
 ## Attachments, chat and live updates (phase 6)
 - **Attachments**: JPG, PNG, WebP or PDF up to 10 MB, 50 per record, on a shipment, ticket, traveler or payment. Removing one deletes it for good, in storage and in the database. Turning or cropping a picture uploads an edited copy (made in the browser) and deletes the old one. A file is listed only after storage confirms its size.
+- **Ticket files**: each belongs to one flight of the ticket (`ticket_leg_id`), 50 per flight; without one named it goes to the first. `POST /attachments/move` puts them under another flight of the same ticket. Removing a flight from the ticket moves its files to the one that stays.
 - **Who**: shipment and ticket files are for owner, admin and editor (a booking PDF may show the fare); traveler files (passports) and payment slips are owner and admin only.
 - **Customer**: sees only shipment files marked shared, hidden by default.
 - **Profile pictures**: each person sets their own (`/profile/avatar`), one per account for every company, stored under `users/<user id>/`. The team sees it in a shipment's assignee circles.

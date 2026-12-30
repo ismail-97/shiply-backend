@@ -3,6 +3,7 @@ import { InjectModel } from '@nestjs/sequelize';
 import { Op, type Transaction } from 'sequelize';
 import { ApiError } from '../../../common/api-error.js';
 import {
+  Attachment,
   BaggageType,
   Flight,
   Ticket,
@@ -11,6 +12,7 @@ import {
   Shipment,
 } from '../../../database/models/index.js';
 import { LegLoadService } from '../../../common/travel/leg-load.service.js';
+import { MAX_FILES } from '../../attachments/schemas/attachments.schemas.js';
 import type { LegInput } from '../schemas/tickets.schemas.js';
 
 /** Rules and writes for a ticket's legs and their baggage. Always called inside the ticket's tx. */
@@ -22,6 +24,7 @@ export class TicketLegsService {
     @InjectModel(Flight) private readonly flights: typeof Flight,
     @InjectModel(BaggageType) private readonly baggageTypes: typeof BaggageType,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
+    @InjectModel(Attachment) private readonly files: typeof Attachment,
     private readonly legLoad: LegLoadService,
   ) {}
 
@@ -66,7 +69,7 @@ export class TicketLegsService {
   /**
    * Makes the ticket's legs match `input`. A leg is matched by id, else by flight, so surviving legs keep
    * their ids (shipments will ride on them). Archived flights and bag types stay where they already are
-   * but cannot be newly picked.
+   * but cannot be newly picked. The files of a removed leg go to the first one that stays.
    */
   async replace(ticket: Ticket, input: readonly LegInput[], tx: Transaction): Promise<void> {
     const { id: ticketId, tenantId } = ticket;
@@ -91,9 +94,7 @@ export class TicketLegsService {
       (await this.shipments.count({ where: { ticketLegId: removed }, transaction: tx }))
     )
       throw new ApiError(HttpStatus.CONFLICT, 'LEG_HAS_SHIPMENTS');
-    if (removed.length)
-      await this.legs.destroy({ where: { id: removed, tenantId }, transaction: tx });
-
+    const legIds: string[] = [];
     for (const { input: leg, existing } of matched) {
       const row = existing
         ? await existing.update({ flightId: leg.flightId }, { transaction: tx })
@@ -101,6 +102,7 @@ export class TicketLegsService {
             { ticketId, tenantId, flightId: leg.flightId },
             { transaction: tx },
           );
+      legIds.push(row.id);
       await this.baggage.destroy({ where: { ticketLegId: row.id, tenantId }, transaction: tx });
       if (leg.baggage.length)
         await this.baggage.bulkCreate(
@@ -108,6 +110,28 @@ export class TicketLegsService {
           { transaction: tx },
         );
     }
+    if (removed.length) {
+      await this.moveFiles(tenantId, removed, legIds[0], tx);
+      await this.legs.destroy({ where: { id: removed, tenantId }, transaction: tx });
+    }
+  }
+
+  private async moveFiles(
+    tenantId: string,
+    from: string[],
+    to: string,
+    tx: Transaction,
+  ): Promise<void> {
+    const moved = await this.files.update(
+      { ticketLegId: to },
+      { where: { ticketLegId: from, tenantId }, transaction: tx },
+    );
+    if (!moved[0]) return;
+    const held = await this.files.count({
+      where: { ticketLegId: to, tenantId, uploadedAt: { [Op.ne]: null }, archivedAt: null },
+      transaction: tx,
+    });
+    if (held > MAX_FILES) throw new ApiError(HttpStatus.CONFLICT, 'TOO_MANY_FILES');
   }
 
   private async assertPickable(

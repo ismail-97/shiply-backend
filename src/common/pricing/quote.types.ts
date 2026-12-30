@@ -18,6 +18,13 @@ export interface QuoteLine {
   manual: boolean;
 }
 
+/** A shipment's price at a glance. `total` is null while something in it has no price. */
+export interface QuoteTotal {
+  currency: string;
+  locked: boolean;
+  total: number | null;
+}
+
 /** What a shipment costs the customer, in minor units of `currency`. */
 export interface QuoteView {
   currency: string;
