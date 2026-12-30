@@ -189,10 +189,14 @@ describe('dashboard (e2e)', () => {
     });
   });
 
-  it('counts unpaid and partly paid shipments, drafted ones included', async () => {
+  it('counts unpaid shipments once past the draft, and all partly paid ones', async () => {
     const c = await company();
     const [a, b, d] = [await c.shipment(), await c.shipment(), await c.shipment()];
-    await c.shipment(); // unpaid, never touched
+    await c.shipment(); // unpaid, still a draft
+    const e = await c.shipment();
+    await owner.query(`UPDATE shipments SET status = 'prepared' WHERE id = :id`, {
+      replacements: { id: e.id },
+    });
     await owner.query(`UPDATE shipments SET payment_status = 'partial' WHERE id = :id`, {
       replacements: { id: b.id },
     });
@@ -202,7 +206,7 @@ describe('dashboard (e2e)', () => {
     await http().post(`/shipments/${a.id}/archive`).set(as(c.token)).expect(200);
 
     const view = await dashboard(c.token);
-    // a is archived, b is partial, d is paid, and the fourth is unpaid.
+    // a is archived, b is partial, d is paid, the fourth is a draft, and e is unpaid.
     expect(view.payments).toEqual({ unpaid: 1, partial: 1 });
   });
 

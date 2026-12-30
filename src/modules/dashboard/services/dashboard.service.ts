@@ -91,6 +91,7 @@ export class DashboardService {
     const rows = await this.sequelize.query<{ payment_status: 'unpaid' | 'partial'; n: string }>(
       `SELECT payment_status, count(*) AS n FROM shipments
         WHERE tenant_id = :tenantId AND archived_at IS NULL AND payment_status <> 'paid'
+              AND NOT (payment_status = 'unpaid' AND status = 'drafted')
               ${visibleShipmentsSql(actor, 'id')}
         GROUP BY payment_status`,
       { replacements: { tenantId: actor.tenantId }, type: QueryTypes.SELECT, transaction: tx },

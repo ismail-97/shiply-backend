@@ -23,6 +23,6 @@ export interface DashboardView {
   /** The last flights before today, newest first. */
   recent: DashboardFlight[];
   byStatus: Record<OpenStatus, number>;
-  /** Live shipments with no payment, or only part of it. */
+  /** Live shipments with no payment, drafts left out, or only part of it. */
   payments: { unpaid: number; partial: number };
 }
