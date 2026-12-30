@@ -17,6 +17,14 @@ export interface DashboardFlight {
 /** Delivered shipments are left out: that count only ever grows. */
 export type OpenStatus = Exclude<ShipmentStatus, 'delivered'>;
 
+/** Still to be paid, per currency: nothing is converted at a rate nobody entered. */
+export interface Owed {
+  /** In minor units. */
+  amounts: { currency: string; amount: number }[];
+  /** Shipments left out because something in them has no price. */
+  unpriced: number;
+}
+
 export interface DashboardView {
   /** Today's flights and every later one, soonest first (today's may have left already). */
   soon: DashboardFlight[];
@@ -25,4 +33,5 @@ export interface DashboardView {
   byStatus: Record<OpenStatus, number>;
   /** Live shipments with no payment, drafts left out, or only part of it. */
   payments: { unpaid: number; partial: number };
+  owed: { unpaid: Owed; partial: Owed };
 }

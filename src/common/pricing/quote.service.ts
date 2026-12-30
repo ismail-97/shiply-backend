@@ -108,6 +108,29 @@ export class QuoteService {
     return totals;
   }
 
+  /** What is still owed on each of one company's shipments; null while something has no price. */
+  async balances(
+    shipments: Shipment[],
+    tx: Transaction,
+  ): Promise<Map<string, { currency: string; balance: number | null }>> {
+    const totals = await this.totals(shipments, tx);
+    // Payments that count always belong to the invoice in force: it is voided with the last one.
+    const payments = await this.payments.findAll({
+      where: { shipmentId: shipments.map((s) => s.id), voidedAt: null },
+      attributes: ['shipmentId', 'invoiceAmount'],
+      transaction: tx,
+    });
+    const paid = new Map<string, number>();
+    for (const p of payments)
+      paid.set(p.shipmentId, (paid.get(p.shipmentId) ?? 0) + Number(p.invoiceAmount));
+    return new Map(
+      [...totals].map(([id, { currency, total }]) => [
+        id,
+        { currency, balance: total === null ? null : total - (paid.get(id) ?? 0) },
+      ]),
+    );
+  }
+
   /** What a customer's shipments are priced in by default, and the company's own currency. */
   async currencyFor(
     customer: PricedFor,

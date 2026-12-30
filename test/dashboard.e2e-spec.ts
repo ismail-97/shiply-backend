@@ -210,6 +210,58 @@ describe('dashboard (e2e)', () => {
     expect(view.payments).toEqual({ unpaid: 1, partial: 1 });
   });
 
+  it('adds up what is still owed, per currency', async () => {
+    const c = await company();
+    const priced = async (amount: number | null, currency = 'EGP') => {
+      const s = await c.shipment();
+      await owner.query(`UPDATE shipments SET status = 'prepared' WHERE id = :id`, {
+        replacements: { id: s.id },
+      });
+      if (amount !== null)
+        await http()
+          .put(`/shipments/${s.id}/pricing`)
+          .set(as(c.token))
+          .send({
+            currency,
+            overrides: [{ categoryId: s.items[0].categoryId, unit: 'unit', amount }],
+          })
+          .expect(200);
+      return s.id as string;
+    };
+    const pay = (id: string, amount: number) =>
+      post(c.token, `/shipments/${id}/payments`, {
+        amount,
+        currency: 'EGP',
+        rates: [],
+        paidOn: '2030-03-01',
+      });
+    const first = await priced(10_000);
+    await priced(5_000);
+    await priced(3_000, 'USD');
+    await priced(null);
+    const partly = await priced(8_000);
+    await pay(partly, 2_000);
+    await pay(await priced(7_000), 7_000);
+    await post(c.token, `/shipments/${first}/costs`, {
+      label: 'Taxi',
+      amount: 500,
+      currency: 'EGP',
+    });
+
+    const view = await dashboard(c.token);
+    expect(view.payments).toEqual({ unpaid: 4, partial: 1 });
+    expect(view.owed).toEqual({
+      unpaid: {
+        amounts: [
+          { currency: 'EGP', amount: 15_500 },
+          { currency: 'USD', amount: 3_000 },
+        ],
+        unpriced: 1,
+      },
+      partial: { amounts: [{ currency: 'EGP', amount: 6_000 }], unpriced: 0 },
+    });
+  });
+
   it('never shows another company data', async () => {
     const mine = await company();
     await mine.shipment();
@@ -220,6 +272,7 @@ describe('dashboard (e2e)', () => {
       recent: [],
       byStatus: { drafted: 0, prepared: 0, on_way: 0, arrived: 0, ready_to_deliver: 0 },
       payments: { unpaid: 0, partial: 0 },
+      owed: { unpaid: { amounts: [], unpriced: 0 }, partial: { amounts: [], unpriced: 0 } },
     });
   });
 

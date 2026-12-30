@@ -1,14 +1,19 @@
 import { Injectable } from '@nestjs/common';
-import { QueryTypes, type Transaction } from 'sequelize';
+import { InjectModel } from '@nestjs/sequelize';
+import { Op, QueryTypes, type Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import type { Principal } from '../../auth/auth.types.js';
-import { visibleShipmentsSql } from '../../../common/permissions/utils/visible-shipments.js';
-import { SHIPMENT_STATUSES } from '../../../database/models/index.js';
+import {
+  visibleShipments,
+  visibleShipmentsSql,
+} from '../../../common/permissions/utils/visible-shipments.js';
+import { QuoteService } from '../../../common/pricing/quote.service.js';
+import { SHIPMENT_STATUSES, Shipment, type PaymentStatus } from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import { FlightsService } from '../../flights/services/flights.service.js';
 import type { FlightView } from '../../flights/types/flights.types.js';
 import type { DashboardQuery } from '../schemas/dashboard.schemas.js';
-import type { DashboardFlight, DashboardView, OpenStatus } from '../types/dashboard.types.js';
+import type { DashboardFlight, DashboardView, OpenStatus, Owed } from '../types/dashboard.types.js';
 
 /** Each half of the dashboard grows to this many flights. */
 const MAX_UPCOMING = 10;
@@ -23,6 +28,8 @@ export class DashboardService {
     private readonly db: TenantDb,
     private readonly sequelize: Sequelize,
     private readonly flights: FlightsService,
+    private readonly quotes: QuoteService,
+    @InjectModel(Shipment) private readonly shipments: typeof Shipment,
   ) {}
 
   get(actor: Principal, { today }: DashboardQuery): Promise<DashboardView> {
@@ -33,7 +40,7 @@ export class DashboardService {
       const flightIds = [...soon, ...recent].map((f) => f.id);
       const shipmentsOf = await this.shipmentsPerFlight(actor, flightIds, tx);
       const byStatus = await this.countByStatus(actor, tx);
-      const payments = await this.countUnpaid(actor, tx);
+      const collect = await this.toCollect(actor, tx);
       const view = (f: FlightView): DashboardFlight => ({
         id: f.id,
         flightNumber: f.flightNumber,
@@ -46,7 +53,7 @@ export class DashboardService {
         loadKg: f.loadKg,
         capacityKg: f.capacityKg,
       });
-      return { soon: soon.map(view), recent: recent.map(view), byStatus, payments };
+      return { soon: soon.map(view), recent: recent.map(view), byStatus, ...collect };
     });
   }
 
@@ -87,16 +94,44 @@ export class DashboardService {
     return counts;
   }
 
-  private async countUnpaid(actor: Principal, tx: Transaction) {
-    const rows = await this.sequelize.query<{ payment_status: 'unpaid' | 'partial'; n: string }>(
-      `SELECT payment_status, count(*) AS n FROM shipments
-        WHERE tenant_id = :tenantId AND archived_at IS NULL AND payment_status <> 'paid'
-              AND NOT (payment_status = 'unpaid' AND status = 'drafted')
-              ${visibleShipmentsSql(actor, 'id')}
-        GROUP BY payment_status`,
-      { replacements: { tenantId: actor.tenantId }, type: QueryTypes.SELECT, transaction: tx },
-    );
-    const count = (s: string) => Number(rows.find((r) => r.payment_status === s)?.n ?? 0);
-    return { unpaid: count('unpaid'), partial: count('partial') };
+  /** Counts the shipments to collect money for, and adds up what they still owe. */
+  private async toCollect(actor: Principal, tx: Transaction) {
+    const rows = await this.shipments.findAll({
+      where: {
+        [Op.and]: [
+          { tenantId: actor.tenantId, archivedAt: null },
+          // Nothing is asked for a draft yet, unless the customer already paid part of it.
+          {
+            [Op.or]: [
+              { paymentStatus: 'partial' },
+              { paymentStatus: 'unpaid', status: { [Op.ne]: 'drafted' } },
+            ],
+          },
+          visibleShipments(actor),
+        ],
+      },
+      transaction: tx,
+    });
+    const balances = await this.quotes.balances(rows, tx);
+    const owedOn = (status: PaymentStatus): Owed => {
+      const amounts = new Map<string, number>();
+      let unpriced = 0;
+      for (const { id } of rows.filter((r) => r.paymentStatus === status)) {
+        const { currency, balance } = balances.get(id)!;
+        if (balance === null) unpriced++;
+        else if (balance > 0) amounts.set(currency, (amounts.get(currency) ?? 0) + balance);
+      }
+      return {
+        amounts: [...amounts]
+          .map(([currency, amount]) => ({ currency, amount }))
+          .sort((a, b) => a.currency.localeCompare(b.currency)),
+        unpriced,
+      };
+    };
+    const count = (status: PaymentStatus) => rows.filter((r) => r.paymentStatus === status).length;
+    return {
+      payments: { unpaid: count('unpaid'), partial: count('partial') },
+      owed: { unpaid: owedOn('unpaid'), partial: owedOn('partial') },
+    };
   }
 }
