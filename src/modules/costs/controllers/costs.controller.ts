@@ -25,7 +25,7 @@ export class CostsController {
     @Param('id', { schema: idParamSchema }) id: string,
     @Query({ schema: listCostsQuerySchema }) query: ListCostsQuery,
   ) {
-    return this.service.list(user, id, query);
+    return this.service.list(user, { ticketId: id }, query);
   }
 
   @Can(AccessPolicy, 'viewMoney')
@@ -36,7 +36,28 @@ export class CostsController {
     @Body({ schema: createCostSchema }) dto: CreateCostDto,
     @Req() req: Request,
   ) {
-    return this.service.create(user, id, dto, clientMeta(req));
+    return this.service.create(user, { ticketId: id }, dto, clientMeta(req));
+  }
+
+  @Can(AccessPolicy, 'viewMoney')
+  @Get('shipments/:id/costs')
+  listOfShipment(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Query({ schema: listCostsQuerySchema }) query: ListCostsQuery,
+  ) {
+    return this.service.list(user, { shipmentId: id }, query);
+  }
+
+  @Can(AccessPolicy, 'viewMoney')
+  @Post('shipments/:id/costs')
+  createOnShipment(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Body({ schema: createCostSchema }) dto: CreateCostDto,
+    @Req() req: Request,
+  ) {
+    return this.service.create(user, { shipmentId: id }, dto, clientMeta(req));
   }
 
   @Can(AccessPolicy, 'viewMoney')

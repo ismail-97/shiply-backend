@@ -24,7 +24,7 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Status**: drafted, prepared, on way, arrived, ready to deliver, delivered. Any transition allowed (including backwards); every change recorded with user and time. Separate `payment_status`: unpaid, partial, paid (derived from payments).
 - **Pricing**: per kg or per unit, optionally route-specific. Customer list overrides the tenant default. Versions are immutable with an effective date. Price is resolved and frozen into `invoice_lines` at the first payment; items and weights lock then. Later list changes never alter invoices.
 - **Currency**: tenant `base_currency` (default EGP, changeable). Rates are entered by the user only. A conversion always needs an explicit user-confirmed rate; the API rejects a conversion with no rate. Money rows store original amount and currency, the confirmed rate, base currency and base amount.
-- **Profit** per ticket = shipment revenue on its legs - own share of ticket cost - linked costs - what resold goods cost. Visible to owner/admin only.
+- **Profit** per ticket = shipment revenue on its legs - own share of ticket cost - costs on the ticket and its shipments - what resold goods cost. Visible to owner/admin only.
 - **Chat** is internal only. Realtime via Socket.IO (WebSocket): token in the `auth` payload, rooms `tenant:{id}` and `shipment:{id}`, typing indicators (ephemeral), read receipts via `shipment_read_state`. Writes go through REST; events are emitted after commit.
 - **Files**: S3-compatible API (RustFS in dev, S3 or R2 in prod), private bucket, presigned URLs, keys prefixed with `tenant_id`.
 
@@ -106,10 +106,10 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 
 ## Costs and profit reports (phase 7)
 - **Access**: owner and admin only.
-- **Costs**: extra spending recorded on a ticket (label, amount, currency). Archived, never deleted. No flight, shipment or general expenses.
+- **Costs**: extra spending recorded on a ticket or on one shipment (label, amount, currency). Archived, never deleted. No flight or general expenses. A shipment's costs are never shown to editors or the customer and never change its price; they stay open after a payment, count at once (paid for or not), and follow the shipment to another ticket. An archived shipment's are not counted.
 - **Rates**: a ticket cost or other cost in another currency needs a confirmed rate when saved. After the base currency changes, older amounts are flagged until saved again.
 - **Revenue**: the whole invoice once a first payment exists, with the collected amount beside it. An invoice in another currency is converted at the amount-weighted rate of its own payments. Shipments without a payment are shown as estimates and not counted.
-- **Profit** per trip (ticket) = revenue on its legs - our share of the ticket - its other costs - the cost of its resold goods. A trip with no cost, no share entered or a missing rate has no profit and is left out of monthly totals. Archived tickets are not reported.
+- **Profit** per trip (ticket) = revenue on its legs - our share of the ticket - its other costs - the costs of its shipments - the cost of its resold goods. A trip with no cost, no share entered or a missing rate has no profit and is left out of monthly totals. Archived tickets are not reported.
 - **Month**: the month of the outbound departure. A round trip counts once.
 
 ## Phase 8: hardening and launch

@@ -1,7 +1,7 @@
 import { Column, DataType, Model, PrimaryKey, Table } from 'sequelize-typescript';
 import type { ConfirmedRate } from './money.js';
 
-/** RLS: tenant-scoped. Archived, never deleted. */
+/** RLS: tenant-scoped. On a ticket or on a shipment, never both. Archived, never deleted. */
 @Table({ tableName: 'costs', underscored: true })
 export class Cost extends Model {
   @PrimaryKey
@@ -12,7 +12,10 @@ export class Cost extends Model {
   tenantId: string;
 
   @Column({ field: 'ticket_id', type: DataType.UUID })
-  ticketId: string;
+  ticketId: string | null;
+
+  @Column({ field: 'shipment_id', type: DataType.UUID })
+  shipmentId: string | null;
 
   @Column(DataType.TEXT)
   label: string;

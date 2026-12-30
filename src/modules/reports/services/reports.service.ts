@@ -8,7 +8,14 @@ import type { Paginated } from '../../../common/pagination/index.js';
 import { escapeLike } from '../../../common/pagination/utils/paginate.js';
 import { QuoteService } from '../../../common/pricing/quote.service.js';
 import { formatLocalTime } from '../../../common/travel/local-time.js';
-import { Customer, Invoice, Shipment, Tenant, TicketLeg } from '../../../database/models/index.js';
+import {
+  Cost,
+  Customer,
+  Invoice,
+  Shipment,
+  Tenant,
+  TicketLeg,
+} from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import type { MonthReportQuery, TripReportQuery } from '../schemas/reports.schemas.js';
 import type {
@@ -33,6 +40,7 @@ interface TripRow {
   collected: string;
   share: string | null;
   other_costs: string;
+  shipment_costs: string;
   goods_costs: string;
   missing: Missing[];
   total: string;
@@ -46,6 +54,7 @@ type MonthRow = Record<
   | 'collected'
   | 'share'
   | 'other_costs'
+  | 'shipment_costs'
   | 'goods_costs'
   | 'total',
   string | null
@@ -68,6 +77,7 @@ export class ReportsService {
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
     @InjectModel(Customer) private readonly customers: typeof Customer,
     @InjectModel(Invoice) private readonly invoices: typeof Invoice,
+    @InjectModel(Cost) private readonly costs: typeof Cost,
   ) {}
 
   trips(
@@ -120,6 +130,7 @@ export class ReportsService {
            sum(collected) ${complete} AS collected,
            sum(share) ${complete} AS share,
            sum(other_costs) ${complete} AS other_costs,
+           sum(shipment_costs) ${complete} AS shipment_costs,
            sum(goods_costs) ${complete} AS goods_costs,
            count(*) OVER () AS total
          FROM trips GROUP BY month ORDER BY month DESC LIMIT :limit OFFSET :offset`,
@@ -132,6 +143,7 @@ export class ReportsService {
           const revenue = Number(r.revenue ?? 0);
           const ticketShare = Number(r.share ?? 0);
           const otherCosts = Number(r.other_costs ?? 0);
+          const shipmentCosts = Number(r.shipment_costs ?? 0);
           const goodsCosts = Number(r.goods_costs ?? 0);
           return {
             month: r.month,
@@ -142,8 +154,9 @@ export class ReportsService {
             collected: Number(r.collected ?? 0),
             ticketShare,
             otherCosts,
+            shipmentCosts,
             goodsCosts,
-            profit: revenue - ticketShare - otherCosts - goodsCosts,
+            profit: revenue - ticketShare - otherCosts - shipmentCosts - goodsCosts,
           };
         }),
         meta: metaOf(page, limit, Number(rows[0]?.total ?? 0)),
@@ -163,7 +176,7 @@ export class ReportsService {
       return {
         ...this.tripOf(row),
         baseCurrency: base,
-        items: await this.shipmentsOf(actor, ticketId, tx),
+        items: await this.shipmentsOf(actor, ticketId, base, tx),
       };
     });
   }
@@ -171,6 +184,7 @@ export class ReportsService {
   private async shipmentsOf(
     actor: Principal,
     ticketId: string,
+    base: string,
     tx: Transaction,
   ): Promise<TripShipment[]> {
     const legs = await this.legs.findAll({
@@ -197,6 +211,18 @@ export class ReportsService {
       transaction: tx,
     });
 
+    const costs = await this.costs.findAll({
+      where: { shipmentId: rows.map((r) => r.id), archivedAt: null },
+      transaction: tx,
+    });
+    const costsOf = (shipmentId: string) =>
+      costs
+        .filter((c) => c.shipmentId === shipmentId)
+        .reduce((sum, c) => {
+          if (c.currency === base) return sum + Number(c.amount);
+          return c.baseCurrency === base ? sum + Number(c.baseAmount) : sum;
+        }, 0);
+
     const result: TripShipment[] = [];
     for (const s of rows) {
       const invoice = invoices.find((i) => i.shipmentId === s.id);
@@ -213,6 +239,7 @@ export class ReportsService {
             }
           : null,
         estimate: quote ? { currency: quote.currency, total: quote.total } : null,
+        costs: costsOf(s.id),
       });
     }
     return result;
@@ -222,6 +249,7 @@ export class ReportsService {
     const revenue = Number(r.revenue);
     const ticketShare = Number(r.share ?? 0);
     const otherCosts = Number(r.other_costs);
+    const shipmentCosts = Number(r.shipment_costs);
     const goodsCosts = Number(r.goods_costs);
     return {
       ticketId: r.ticket_id,
@@ -235,8 +263,11 @@ export class ReportsService {
       collected: Number(r.collected),
       ticketShare,
       otherCosts,
+      shipmentCosts,
       goodsCosts,
-      profit: r.missing.length ? null : revenue - ticketShare - otherCosts - goodsCosts,
+      profit: r.missing.length
+        ? null
+        : revenue - ticketShare - otherCosts - shipmentCosts - goodsCosts,
       missing: r.missing,
     };
   }

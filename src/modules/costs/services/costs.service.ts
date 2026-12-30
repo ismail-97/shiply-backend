@@ -10,6 +10,7 @@ import { paginate, type Paginated } from '../../../common/pagination/index.js';
 import {
   Cost,
   ExchangeRate,
+  Shipment,
   Tenant,
   Ticket,
   User,
@@ -18,9 +19,14 @@ import {
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import type { CreateCostDto, ListCostsQuery } from '../schemas/costs.schemas.js';
 
+/** What the money was spent on. */
+export type CostTarget = { ticketId: string } | { shipmentId: string };
+
 export interface CostView {
   id: string;
-  ticketId: string;
+  /** One of the two is set. */
+  ticketId: string | null;
+  shipmentId: string | null;
   label: string;
   amount: number;
   currency: string;
@@ -39,18 +45,19 @@ export class CostsService {
     private readonly audit: AuditService,
     @InjectModel(Cost) private readonly costs: typeof Cost,
     @InjectModel(Ticket) private readonly tickets: typeof Ticket,
+    @InjectModel(Shipment) private readonly shipments: typeof Shipment,
     @InjectModel(Tenant) private readonly tenants: typeof Tenant,
     @InjectModel(ExchangeRate) private readonly rates: typeof ExchangeRate,
     @InjectModel(User) private readonly users: typeof User,
   ) {}
 
-  list(actor: Principal, ticketId: string, query: ListCostsQuery): Promise<Paginated<CostView>> {
+  list(actor: Principal, target: CostTarget, query: ListCostsQuery): Promise<Paginated<CostView>> {
     return this.run(actor, async (tx) => {
-      await this.assertTicket(actor, ticketId, tx);
+      await this.assertTarget(actor, target, tx);
       const page = await paginate(this.costs, query, {
         where: {
           tenantId: actor.tenantId,
-          ticketId,
+          ...target,
           ...(query.archived === 'active' && { archivedAt: null }),
           ...(query.archived === 'archived' && { archivedAt: { [Op.ne]: null } }),
         },
@@ -63,12 +70,12 @@ export class CostsService {
 
   async create(
     actor: Principal,
-    ticketId: string,
+    target: CostTarget,
     dto: CreateCostDto,
     meta: ClientMeta,
   ): Promise<CostView> {
     const view = await this.run(actor, async (tx) => {
-      await this.assertTicket(actor, ticketId, tx);
+      await this.assertTarget(actor, target, tx);
       const { tenantId, userId } = actor;
       const tenant = (await this.tenants.findByPk(tenantId, { transaction: tx }))!;
       const base = tenant.baseCurrency;
@@ -76,7 +83,7 @@ export class CostsService {
       const row = await this.costs.create(
         {
           tenantId,
-          ticketId,
+          ...target,
           label: dto.label,
           amount: dto.amount,
           currency: dto.currency,
@@ -123,13 +130,19 @@ export class CostsService {
     return view;
   }
 
-  private async assertTicket(actor: Principal, id: string, tx: Transaction): Promise<void> {
-    const found = await this.tickets.findOne({
-      where: { id, tenantId: actor.tenantId },
-      attributes: ['id'],
-      transaction: tx,
-    });
-    if (!found) throw new ApiError(HttpStatus.NOT_FOUND, 'TICKET_NOT_FOUND');
+  /** Owners and admins, the only ones here, may open every shipment. */
+  private async assertTarget(actor: Principal, target: CostTarget, tx: Transaction): Promise<void> {
+    const { tenantId } = actor;
+    const options = { attributes: ['id'], transaction: tx };
+    if ('ticketId' in target) {
+      const where = { id: target.ticketId, tenantId };
+      if (!(await this.tickets.findOne({ where, ...options })))
+        throw new ApiError(HttpStatus.NOT_FOUND, 'TICKET_NOT_FOUND');
+    } else {
+      const where = { id: target.shipmentId, tenantId };
+      if (!(await this.shipments.findOne({ where, ...options })))
+        throw new ApiError(HttpStatus.NOT_FOUND, 'SHIPMENT_NOT_FOUND');
+    }
   }
 
   private async toViews(rows: Cost[], tx: Transaction): Promise<CostView[]> {
@@ -142,7 +155,8 @@ export class CostsService {
     const nameOf = new Map(users.map((u) => [u.id, u.fullName]));
     return rows.map((r) => ({
       id: r.id,
-      ticketId: r.ticketId,
+      ticketId: r.ticketId ?? null,
+      shipmentId: r.shipmentId ?? null,
       label: r.label,
       amount: Number(r.amount),
       currency: r.currency,
@@ -162,7 +176,11 @@ export class CostsService {
       actorUserId: actor.userId,
       targetType: 'cost',
       targetId: cost.id,
-      metadata: { ticketId: cost.ticketId, amount: cost.amount, currency: cost.currency },
+      metadata: {
+        ...(cost.ticketId ? { ticketId: cost.ticketId } : { shipmentId: cost.shipmentId }),
+        amount: cost.amount,
+        currency: cost.currency,
+      },
       meta,
     });
   }

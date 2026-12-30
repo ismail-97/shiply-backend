@@ -15,7 +15,10 @@ export interface TripReport {
   revenue: number;
   collected: number;
   ticketShare: number;
+  /** Spent on the ticket itself. */
   otherCosts: number;
+  /** Spent on its shipments, paid for or not. */
+  shipmentCosts: number;
   /** What the resold goods were bought for, on shipments that count as revenue. */
   goodsCosts: number;
   /** Null while something is missing. */
@@ -31,6 +34,8 @@ export interface TripShipment {
   invoiced: { currency: string; total: number; paid: number } | null;
   /** What it would cost today, while there is no invoice. */
   estimate: { currency: string; total: number | null } | null;
+  /** Spent on it, in the base currency. Leaves out amounts that still need a rate. */
+  costs: number;
 }
 
 export type TripDetail = TripReport & { baseCurrency: string; items: TripShipment[] };
@@ -45,6 +50,7 @@ export interface MonthReport {
   collected: number;
   ticketShare: number;
   otherCosts: number;
+  shipmentCosts: number;
   goodsCosts: number;
   profit: number;
 }

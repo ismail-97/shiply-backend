@@ -38,8 +38,20 @@ export const TRIPS = `
                         WHEN base_currency = :base THEN base_amount END), 0) AS amount,
       count(*) FILTER (WHERE currency <> :base AND base_currency <> :base) AS unrated
     FROM costs
-    WHERE tenant_id = :tenantId AND archived_at IS NULL
+    WHERE tenant_id = :tenantId AND archived_at IS NULL AND ticket_id IS NOT NULL
     GROUP BY ticket_id
+  ),
+  spent AS (
+    -- Money already spent on a shipment counts at once, paid for or not.
+    SELECT l.ticket_id,
+      coalesce(sum(CASE WHEN c.currency = :base THEN c.amount
+                        WHEN c.base_currency = :base THEN c.base_amount END), 0) AS amount,
+      count(*) FILTER (WHERE c.currency <> :base AND c.base_currency <> :base) AS unrated
+    FROM costs c
+    JOIN shipments s ON s.id = c.shipment_id AND s.archived_at IS NULL
+    JOIN ticket_legs l ON l.id = s.ticket_leg_id
+    WHERE c.tenant_id = :tenantId AND c.archived_at IS NULL
+    GROUP BY l.ticket_id
   ),
   goods AS (
     -- Counted together with the revenue they bring, from the first payment on.
@@ -77,14 +89,17 @@ export const TRIPS = `
       coalesce(r.revenue, 0) AS revenue,
       coalesce(r.collected, 0) AS collected,
       coalesce(o.amount, 0) AS other_costs,
+      coalesce(c.amount, 0) AS shipment_costs,
       coalesce(g.amount, 0) AS goods_costs,
       coalesce(g.uncosted, 0) AS uncosted,
-      coalesce(r.unrated, 0) + coalesce(o.unrated, 0) + coalesce(g.unrated, 0) AS unrated
+      coalesce(r.unrated, 0) + coalesce(o.unrated, 0) + coalesce(c.unrated, 0)
+        + coalesce(g.unrated, 0) AS unrated
     FROM tickets t
     JOIN travelers tr ON tr.id = t.traveler_id
     JOIN journey j ON j.ticket_id = t.id
     LEFT JOIN revenue r ON r.ticket_id = t.id
     LEFT JOIN other o ON o.ticket_id = t.id
+    LEFT JOIN spent c ON c.ticket_id = t.id
     LEFT JOIN goods g ON g.ticket_id = t.id
     WHERE t.tenant_id = :tenantId AND t.archived_at IS NULL
   ),

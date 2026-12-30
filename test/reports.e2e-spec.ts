@@ -173,6 +173,70 @@ describe('costs and profit reports (e2e)', () => {
     expect(detail.items[0].invoiced).toEqual({ currency: 'USD', total: 4_000, paid: 4_000 });
   });
 
+  it('takes the costs of a shipment out of the profit', async () => {
+    const c = await company(usdTicket);
+    const path = `/shipments/${c.shipment.id}/costs`;
+    const trip = async () => (await get(c.token, `/reports/tickets/${c.ticket.id}`)) as object;
+    const refused = await post(c.token, path, { label: 'Taxi', amount: 100, currency: 'USD' }, 400);
+    expect(refused.code).toBe('RATE_REQUIRED');
+
+    // Spent already, so it counts before the customer pays.
+    await post(c.token, path, { label: 'Delivery', amount: 5_000, currency: 'EGP' });
+    const taxi = { label: 'Taxi', amount: 100, currency: 'USD', rate: USD(50) };
+    const { id, shipmentId, ticketId } = await post(c.token, path, taxi);
+    expect([shipmentId, ticketId]).toEqual([c.shipment.id, null]);
+    expect(await trip()).toMatchObject({
+      shipmentCosts: 10_000,
+      otherCosts: 0,
+      profit: -60_000,
+      items: [{ costs: 10_000 }],
+    });
+
+    // Still open after a payment, and nothing the customer pays changes.
+    await pay(c.token, c.shipment.id, 4_000, 50);
+    await post(c.token, path, { label: 'Tape', amount: 1_000, currency: 'EGP' });
+    await post(c.token, `/tickets/${c.ticket.id}/costs`, {
+      label: 'Customs',
+      amount: 2_000,
+      currency: 'EGP',
+    });
+    expect(await trip()).toMatchObject({
+      revenue: 200_000,
+      otherCosts: 2_000,
+      shipmentCosts: 11_000,
+      profit: 137_000,
+    });
+    expect((await get(c.token, `/shipments/${c.shipment.id}/price`)).total).toBe(4_000);
+    expect((await get(c.token, path)).items).toHaveLength(3);
+    expect((await get(c.token, `/tickets/${c.ticket.id}/costs`)).items).toHaveLength(1);
+
+    await post(c.token, `/costs/${id}/archive`, {}, 200);
+    const [march] = (await get(c.token, '/reports/months')).items;
+    expect(march).toMatchObject({ shipmentCosts: 6_000, profit: 142_000 });
+
+    // After the company's currency changes, both need a rate again.
+    await patch(c.token, '/settings', { baseCurrency: 'TRY' });
+    expect(await trip()).toMatchObject({ profit: null, missing: ['NO_RATE'] });
+  });
+
+  it('counts the costs of a shipment where it rides, and not once it is archived', async () => {
+    const c = await company(usdTicket);
+    const path = `/shipments/${c.shipment.id}`;
+    await post(c.token, `${path}/costs`, { label: 'Delivery', amount: 500, currency: 'EGP' });
+    const traveler = await post(c.token, '/travelers', { name: 'Omar' });
+    const second = await post(c.token, '/tickets', {
+      travelerId: traveler.id,
+      legs: [{ flightId: c.ticket.legs[0].flight.id }],
+    });
+    const costsOf = async (id: string) =>
+      (await get(c.token, `/reports/tickets/${id}`)).shipmentCosts as number;
+    expect([await costsOf(c.ticket.id), await costsOf(second.id)]).toEqual([500, 0]);
+    await patch(c.token, path, { ticketLegId: second.legs[0].id });
+    expect([await costsOf(c.ticket.id), await costsOf(second.id)]).toEqual([0, 500]);
+    await post(c.token, `${path}/archive`, {}, 200);
+    expect(await costsOf(second.id)).toBe(0);
+  });
+
   it('leaves a trip out of the totals while something is missing', async () => {
     const c = await company();
     let [trip] = (await get(c.token, '/reports/tickets')).items;
@@ -208,12 +272,17 @@ describe('costs and profit reports (e2e)', () => {
     await get(editor, '/reports/tickets', 403);
     await get(editor, '/reports/months', 403);
     await get(editor, `/tickets/${c.ticket.id}/costs`, 403);
+    await get(editor, `/shipments/${c.shipment.id}/costs`, 403);
+    const spent = { label: 'Taxi', amount: 1, currency: 'EGP' };
+    await post(editor, `/shipments/${c.shipment.id}/costs`, spent, 403);
     await patch(editor, `/tickets/${c.ticket.id}`, { costRate: USD(1) }, 403);
     expect(await get(editor, `/tickets/${c.ticket.id}`)).not.toHaveProperty('costRate');
 
     const other = await company();
     await get(other.token, `/reports/tickets/${c.ticket.id}`, 404);
     await get(other.token, `/tickets/${c.ticket.id}/costs`, 404);
+    await get(other.token, `/shipments/${c.shipment.id}/costs`, 404);
+    await post(other.token, `/shipments/${c.shipment.id}/costs`, spent, 404);
     expect((await get(other.token, '/reports/tickets')).items).toHaveLength(1);
   });
 });
