@@ -22,6 +22,7 @@ export const voidPaymentSchema = z.object({ reason: z.string().trim().min(1).max
 
 export const listPaymentsQuerySchema = listQuerySchema(['paid', 'created'] as const).extend({
   shipmentId: z.uuid().optional(),
+  orderId: z.uuid().optional(),
 });
 
 export const latestRateQuerySchema = z.object({ from: currency, to: currency });

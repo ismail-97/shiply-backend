@@ -48,6 +48,7 @@ import type {
 import type { ShipmentView, StatusChangeView } from '../types/shipments.types.js';
 import { shipmentFilters } from '../utils/shipment-filters.js';
 import { ShipmentAssigneesService } from './shipment-assignees.service.js';
+import { LegGuardService } from '../../../common/travel/leg-guard.service.js';
 import { ShipmentGoodsService } from './shipment-goods.service.js';
 import { ShipmentLegsService } from './shipment-legs.service.js';
 
@@ -79,6 +80,7 @@ export class ShipmentsService extends ArchivableCrudService<
     private readonly legs: ShipmentLegsService,
     private readonly assignees: ShipmentAssigneesService,
     private readonly goods: ShipmentGoodsService,
+    private readonly legGuard: LegGuardService,
     private readonly legLimit: LegLimitService,
     private readonly quotes: QuoteService,
     private readonly bus: RealtimeBus,
@@ -241,7 +243,7 @@ export class ShipmentsService extends ArchivableCrudService<
       if (!customer) throw new ApiError(HttpStatus.NOT_FOUND, 'CUSTOMER_NOT_FOUND');
     }
     if (dto.ticketLegId && dto.ticketLegId !== row?.ticketLegId)
-      await this.legs.assertOpen(tenantId, dto.ticketLegId, tx);
+      await this.legGuard.assertOpen(tenantId, dto.ticketLegId, tx);
     const legId = dto.ticketLegId ?? row!.ticketLegId;
     // Unchanged placements are left alone; an archived one is checked when it comes back.
     if (!row?.archivedAt && (newCustomer || legId !== row?.ticketLegId))
@@ -293,7 +295,7 @@ export class ShipmentsService extends ArchivableCrudService<
     if (archived && (await this.quotes.liveInvoice(row.id, tx)))
       throw new ApiError(HttpStatus.CONFLICT, 'SHIPMENT_HAS_PAYMENTS');
     // A shipment cannot come back onto a cancelled ticket or flight.
-    if (!archived) await this.legs.assertOpen(actor.tenantId, row.ticketLegId, tx);
+    if (!archived) await this.legGuard.assertOpen(actor.tenantId, row.ticketLegId, tx);
   }
 
   protected async afterArchive(

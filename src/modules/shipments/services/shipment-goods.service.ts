@@ -5,6 +5,12 @@ import { AuditService } from '../../audit/audit.service.js';
 import type { Principal } from '../../auth/auth.types.js';
 import { ApiError } from '../../../common/api-error.js';
 import type { ClientMeta } from '../../../common/client-meta.js';
+import {
+  assertQuantity,
+  goodsAmount,
+  goodsCostColumns,
+  goodsWeight,
+} from '../../../common/money/goods-amount.js';
 import { toBase } from '../../../common/money/to-base.js';
 import { roleAllows } from '../../../common/permissions/utils/role-allows.js';
 import {
@@ -13,6 +19,8 @@ import {
   Shipment,
   ShipmentGoods,
   Tenant,
+  type ConfirmedRate,
+  type PriceUnit,
 } from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import { RealtimeBus } from '../../realtime/realtime-bus.service.js';
@@ -58,7 +66,8 @@ export class ShipmentGoodsService {
         id: r.id,
         productId: r.productId,
         productName: r.product.name,
-        quantity: r.quantity,
+        unit: r.unit,
+        quantity: Number(r.quantity),
         weightKg: r.weightKg === null ? null : Number(r.weightKg),
         price: Number(r.priceAmount),
       });
@@ -115,7 +124,7 @@ export class ShipmentGoodsService {
         lock: tx.LOCK.UPDATE,
       });
       if (!row) throw new ApiError(HttpStatus.NOT_FOUND, 'GOODS_NOT_FOUND');
-      const columns = this.costColumns(cost, row.quantity, await this.baseOf(actor, tx));
+      const columns = this.costColumns(cost, Number(row.quantity), await this.baseOf(actor, tx));
       await this.rememberRates(actor, [columns.costRate], tx);
       await row.update(columns, { transaction: tx });
     });
@@ -147,13 +156,16 @@ export class ShipmentGoodsService {
       throw new ApiError(HttpStatus.FORBIDDEN, 'MONEY_NOT_ALLOWED');
     const where = { shipmentId: shipment.id };
     const current = await this.goods.findAll({ where, transaction: tx });
-    await this.assertProducts(tenantId, current, lines, tx);
+    const units = await this.unitsOf(tenantId, current, lines, tx);
 
     const base = await this.baseOf(actor, tx);
-    const used: (GoodsCostInput['rate'] | null)[] = [];
+    const used: (ConfirmedRate | null)[] = [];
     const rows = lines.map(({ id, cost, price, ...line }, position) => {
       const old = id ? current.find((r) => r.id === id) : undefined;
       if (id && !old) throw new ApiError(HttpStatus.NOT_FOUND, 'GOODS_NOT_FOUND');
+      // A product counted differently since then does not change what this line says.
+      const unit = old?.productId === line.productId ? old.unit : units.get(line.productId)!;
+      assertQuantity(unit, line.quantity);
       let columns: object;
       if (cost !== undefined) {
         const fresh = this.costColumns(cost, line.quantity, base);
@@ -164,7 +176,8 @@ export class ShipmentGoodsService {
         ...line,
         ...columns,
         ...(old && { id: old.id }),
-        weightKg: line.weightKg ?? null,
+        unit,
+        weightKg: goodsWeight(unit, line.quantity, line.weightKg),
         priceAmount: price,
         position,
         shipmentId: shipment.id,
@@ -176,24 +189,30 @@ export class ShipmentGoodsService {
     if (rows.length) await this.goods.bulkCreate(rows as never[], { transaction: tx });
   }
 
-  /** An archived product stays on lines that already have it but cannot be newly picked. */
-  private async assertProducts(
+  /**
+   * What each product is counted in. An archived one stays on lines that already have it but cannot
+   * be newly picked.
+   */
+  private async unitsOf(
     tenantId: string,
     current: ShipmentGoods[],
     lines: readonly GoodsInput[],
     tx: Transaction,
-  ): Promise<void> {
+  ): Promise<Map<string, PriceUnit>> {
     const had = new Set(current.map((r) => r.productId));
-    const added = [...new Set(lines.map((l) => l.productId).filter((id) => !had.has(id)))];
-    if (!added.length) return;
-    const found = await this.products.count({
-      where: { id: added, tenantId, archivedAt: null },
+    const ids = [...new Set(lines.map((l) => l.productId))];
+    if (!ids.length) return new Map();
+    const found = await this.products.findAll({
+      where: { id: ids, tenantId },
+      attributes: ['id', 'unit', 'archivedAt'],
       transaction: tx,
     });
-    if (found !== added.length) throw new ApiError(HttpStatus.NOT_FOUND, 'PRODUCT_NOT_FOUND');
+    const usable = found.filter((p) => !p.archivedAt || had.has(p.id));
+    if (usable.length !== ids.length) throw new ApiError(HttpStatus.NOT_FOUND, 'PRODUCT_NOT_FOUND');
+    return new Map(usable.map((p) => [p.id, p.unit]));
   }
 
-  /** The cost of one piece stays; the line's total follows its quantity. */
+  /** The cost of one piece or kg stays; the line's total follows its quantity. */
   private keptCost(
     old: ShipmentGoods | undefined,
     line: Pick<GoodsInput, 'productId' | 'quantity'>,
@@ -204,7 +223,7 @@ export class ShipmentGoodsService {
       costCurrency: old.costCurrency,
       costRate: old.costRate,
       costBaseAmount: toBase(
-        Number(old.costAmount) * line.quantity,
+        goodsAmount(Number(old.costAmount), line.quantity),
         old.costCurrency!,
         old.costBaseCurrency!,
         old.costRate,
@@ -214,21 +233,13 @@ export class ShipmentGoodsService {
   }
 
   private costColumns(cost: GoodsCostInput | null, quantity: number, base: string) {
-    if (!cost) return NO_COST;
-    const rate = cost.currency === base ? null : (cost.rate ?? null);
-    return {
-      costAmount: cost.amount,
-      costCurrency: cost.currency,
-      costRate: rate,
-      costBaseAmount: toBase(cost.amount * quantity, cost.currency, base, rate),
-      costBaseCurrency: base,
-    };
+    return cost ? goodsCostColumns(cost, quantity, base) : NO_COST;
   }
 
   /** Confirmed rates are offered again next time. */
   private async rememberRates(
     { tenantId, userId }: Principal,
-    rates: readonly (GoodsCostInput['rate'] | null)[],
+    rates: readonly (ConfirmedRate | null)[],
     tx: Transaction,
   ): Promise<void> {
     const distinct = new Map(

@@ -39,4 +39,13 @@ export class ReportsController {
   ) {
     return this.service.months(user, query);
   }
+
+  @Can(AccessPolicy, 'viewMoney')
+  @Get('stock')
+  looseStock(
+    @CurrentUser() user: Principal,
+    @Query({ schema: monthReportQuerySchema }) query: MonthReportQuery,
+  ) {
+    return this.service.looseStock(user, query);
+  }
 }

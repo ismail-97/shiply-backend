@@ -25,13 +25,18 @@ export interface Owed {
   unpriced: number;
 }
 
-export interface DashboardView {
+export interface ToCollect {
+  payments: { unpaid: number; partial: number };
+  owed: { unpaid: Owed; partial: Owed };
+}
+
+/** `payments` counts live shipments with no payment, drafts left out, or only part of it. */
+export interface DashboardView extends ToCollect {
   /** Today's flights and every later one, soonest first (today's may have left already). */
   soon: DashboardFlight[];
   /** The last flights before today, newest first. */
   recent: DashboardFlight[];
   byStatus: Record<OpenStatus, number>;
-  /** Live shipments with no payment, drafts left out, or only part of it. */
-  payments: { unpaid: number; partial: number };
-  owed: { unpaid: Owed; partial: Owed };
+  /** The same of orders from the stock. Null for those who may not see them. */
+  orders: ToCollect | null;
 }

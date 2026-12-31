@@ -1,7 +1,7 @@
 import type { PaymentStatus, PriceUnit } from '../../database/models/index.js';
 
 export interface QuoteLine {
-  /** `goods` were bought to be resold: `categoryName` is the product, priced per piece. */
+  /** `goods` were bought to be resold: `categoryName` is the product, priced per piece or kg of its quantity. */
   kind: 'item' | 'goods';
   /** Null for goods, and on a frozen invoice, which is a copy and references nothing. */
   categoryId: string | null;

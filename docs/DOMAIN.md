@@ -6,7 +6,7 @@ A tenant books flight tickets for travelers between any two countries and ships 
 - Reference: `countries` (global, seeded), `categories`, `airlines`, `baggage_types` (editable; seeded per tenant with big, medium, cabin, backpack).
 - People: `customers` (optional own price list) with `customer_phones` and `customer_addresses`; `travelers` (not app users) with `traveler_phones`.
 - Travel: `flights`, `tickets` (one-way = 1 leg, round-trip = 2), `ticket_legs`, `ticket_leg_baggage`.
-- Goods bought and resold: `products` (the company's list, not a stock count).
+- Goods bought and resold: `products` (the company's list), `stock_lots` and `stock_losses` (goods without a customer yet), `orders`, `order_lines` and `order_returns` (selling that stock).
 - Shipments: `shipments` (one customer, exactly one ticket leg, never split), `shipment_items`, `shipment_goods`, `shipment_assignees`, `shipment_status_history`.
 - Money: `price_lists` / `price_list_versions` / `price_list_items`, `invoices`, `invoice_lines`, `payments`, `costs`, `exchange_rates`.
 - Collaboration: `attachments`, `chat_messages`, `chat_reads`.
@@ -78,12 +78,32 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Deferred**: converting ticket costs to the base currency moves to phase 7, where profit needs it.
 
 ## Goods bought and resold
-- **Products** (`/products`): a name and, optionally, the usual cost, selling price and weight of one piece. They only fill in a new line; editing or archiving one never changes a shipment. Owner and admin edit; editors read them without the cost.
-- **Lines** (`shipment_goods`): product, quantity, price of one piece, cost of one piece in any currency, and an optional weight of the whole line. The weight counts towards the leg's load and is never charged per kg.
+- **Products** (`/products`): a name and, optionally, the usual cost, selling price and weight of one piece. Each is counted in whole pieces or in kg (`unit`), and then cost and price are of one kg. They only fill in a new line; editing or archiving one never changes a shipment. Owner and admin edit; editors read them without the cost.
+- **Lines** (`shipment_goods`) are for a known customer and never touch the stock. They keep their own copy of the unit; goods in kg weigh their quantity. Product, quantity, price of one piece, cost of one piece in any currency, and an optional weight of the whole line. The weight counts towards the leg's load and is never charged per kg.
 - **Currency**: a shipment has one. Its goods set it (`goods_currency`), before the price lists; prices entered by hand must be in the same one (`GOODS_CURRENCY_MISMATCH`). Items by kg are then priced only from lists in that currency.
 - **Cost**: in another currency than the company's it needs a confirmed rate, kept on the line. Only `/shipments/:id/goods-costs` returns costs, to owner and admin. An editor who saves the goods keeps the costs that are there, and their new lines have none.
 - **First payment**: the lines are copied to the invoice and locked like items. The cost can still be corrected.
 - **Reports**: the cost counts from the first payment, together with the revenue. A line without one leaves the trip incomplete (`NO_GOODS_COST`).
+
+## Stock
+- **Lots** (`stock_lots`, `/stock`): goods bought before anyone ordered them, with the cost (required) and a suggested price of one piece or kg. Owner and admin only.
+- **On a ticket leg** a lot starts on the way and its weight counts towards the leg's load. Confirming its arrival records what is missing as a loss. A ticket, flight or leg with live lots cannot be archived or removed.
+- **Without a ticket** (stock from before the system was used) a lot is here from the start.
+- **Losses** (`stock_losses`): expired, damaged or missing. What is left is the quantity minus the live losses and what orders hold, always computed (`StockLedgerService`). The lot's row is locked while it changes, so the same goods are never taken twice.
+- **Mistakes**: figures can be corrected, but not below what is already lost or sold. Losses and lots are archived, never deleted; a lot with losses or sales cannot be.
+- **From a shipment** (`POST /shipments/:id/goods/:goodsId/to-stock`): goods entered in a shipment before anyone bought them become a lot on the same ticket leg, all or part of the line. Payments must be voided first and the cost must be known. The lot is as old as the shipment, has arrived if the shipment had, and suggests the line's price. A shipment left with no goods, items or costs is archived. Items have neither a product nor a cost, so they cannot be moved.
+- **Ticket** (`PUT /stock/:id/ticket`): stock can be put on a ticket later, or on another one. Its earlier sales and losses follow it in the reports, because these find the ticket through the lot.
+- **Reports**: see Costs and profit reports.
+
+## Orders
+- **Order** (`/orders`): stock sold to a saved customer, with a per-company number and one currency. Owner and admin only. It says nothing about delivery.
+- **Lines**: each takes from one lot at a price of one piece or kg, so every sale is known by its ticket. The form suggests the oldest stock first (stock without a ticket before any other) and the person may change it. Only stock that arrived can be sold.
+- **Taking**: the goods leave the stock when the order is saved, paid or not. An order is locked before its lots, and lots always in the same order, so orders wait for each other instead of failing.
+- **Payments** belong to a shipment and its invoice, or to an order. An order has no invoice: its lines keep the prices. The first payment locks goods and prices (`ORDER_LOCKED`); voiding all of them unlocks it.
+- **Returns** (`POST /orders/:id/returns`): all or part, back to the stock or as a loss of the lot, asked each time. They lower the total. One entered by mistake can be removed while the goods are still there; an order that ever had one can no longer be edited.
+- **Cancelled** is an order with nothing left in it; cancelling returns everything.
+- **Refunds** (`POST /orders/:id/refunds`) record money given back, never more than was paid beyond the total. A payment cannot be voided while refunds rest on it (`ORDER_HAS_REFUNDS`).
+- **Status** is derived (`OrderLedgerService.settle`): unpaid, partial, paid or cancelled.
 
 ## WhatsApp import
 
@@ -109,8 +129,11 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Costs**: extra spending recorded on a ticket or on one shipment (label, amount, currency). Archived, never deleted. No flight or general expenses. **On a shipment** the customer pays them on top of the price: each is a line of its own (label and amount) on the price page, for the customer and editors too, and part of the total, the balance and the payment status. They are never copied to the invoice, so they stay open after a payment: a new one can turn paid into partial, and one the customer already paid cannot be removed (`COST_ALREADY_PAID`). A cost in another currency than the price needs a confirmed rate towards it (`priceRate`). Only owner and admin add, remove or list them. They follow the shipment to another ticket.
 - **Rates**: a ticket cost or other cost in another currency needs a confirmed rate when saved. After the base currency changes, older amounts are flagged until saved again.
 - **Revenue**: the whole invoice and the costs charged on top of it once a first payment exists, with the collected amount beside it. An invoice in another currency is converted at the amount-weighted rate of its own payments. Shipments without a payment are shown as estimates and not counted.
-- **Profit** per trip (ticket) = revenue on its legs - our share of the ticket - its other costs - the costs of its shipments - the cost of its resold goods. The costs of a shipment are in the revenue at the same amount, from the first payment on, so they never change the profit. A trip with no cost, no share entered or a missing rate has no profit and is left out of monthly totals. Archived tickets are not reported.
+- **Profit** per trip (ticket) = revenue on its legs - our share of the ticket - its other costs - the costs of its shipments - the cost of its resold goods - the cost of its stock that was sold or lost. The costs of a shipment are in the revenue at the same amount, from the first payment on, so they never change the profit. A trip with no cost, no share entered or a missing rate has no profit and is left out of monthly totals. Archived tickets are not reported.
 - **Month**: the month of the outbound departure. A round trip counts once.
+- **Stock**: an order counts whole from its first payment, each line for the ticket of its lot, and so does what those goods cost. Losses are a cost at once. What is neither lost nor in a paid order is `stockOpenCosts`, shown beside the profit and never in it: while there is any, the trip is not final (`stockOpen`). An order in another currency is worth the money kept, plus what is still open at the weighted rate of its payments. Shares are cut from running totals, so they always add up (`stock-query.ts`). Goods for a known customer (`goodsRevenue`, `goodsCosts`) stay apart from stock.
+- **Stock without a ticket** has a profit of its own (`GET /reports/stock`): sales by the month of the order's first payment, losses by the month they were recorded. It is in no trip and in no month of the trips.
+- **Dashboard**: what unpaid and partly paid orders still owe, per currency (`orders`), for owner and admin only.
 
 ## Phase 8: hardening and launch
 - Security headers on both apps (Helmet; a content security policy on the frontend).

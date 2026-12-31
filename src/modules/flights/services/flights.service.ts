@@ -11,6 +11,7 @@ import {
   type CrudConfig,
 } from '../../../common/master-data/services/archivable-crud.service.js';
 import { capacityOf, sumKg } from '../../../common/travel/capacity.js';
+import { LegGuardService } from '../../../common/travel/leg-guard.service.js';
 import { LegLoadService } from '../../../common/travel/leg-load.service.js';
 import { formatLocalTime } from '../../../common/travel/local-time.js';
 import {
@@ -61,6 +62,7 @@ export class FlightsService extends ArchivableCrudService<
     @InjectModel(TicketLeg) private readonly legs: typeof TicketLeg,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
     private readonly legLoad: LegLoadService,
+    private readonly legGuard: LegGuardService,
   ) {
     super(db, audit, model);
   }
@@ -86,11 +88,14 @@ export class FlightsService extends ArchivableCrudService<
   ): Promise<void> {
     if (!archived) return;
     const legs = await this.legs.findAll({ where: { flightId: row.id }, transaction: tx });
+    const legIds = legs.map((l) => l.id);
     const carried = await this.shipments.count({
-      where: { ticketLegId: legs.map((l) => l.id), archivedAt: null },
+      where: { ticketLegId: legIds, archivedAt: null },
       transaction: tx,
     });
     if (carried) throw new ApiError(HttpStatus.CONFLICT, 'FLIGHT_HAS_SHIPMENTS');
+    if (await this.legGuard.carriesStock(legIds, tx))
+      throw new ApiError(HttpStatus.CONFLICT, 'FLIGHT_HAS_STOCK');
   }
 
   /**

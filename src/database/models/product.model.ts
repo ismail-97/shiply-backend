@@ -1,6 +1,7 @@
 import { Column, DataType, Model, PrimaryKey, Table } from 'sequelize-typescript';
+import type { PriceUnit } from './money.js';
 
-/** RLS: tenant-scoped. Cost, price and weight are of one piece and only fill in a new line. */
+/** RLS: tenant-scoped. Cost and price are of one `unit` (a piece or a kg), weight of one piece. They only fill in a new line. */
 @Table({ tableName: 'products', underscored: true })
 export class Product extends Model {
   @PrimaryKey
@@ -12,6 +13,10 @@ export class Product extends Model {
 
   @Column(DataType.TEXT)
   name: string;
+
+  /** What it is counted in. Lines keep their own copy. */
+  @Column({ type: DataType.TEXT, defaultValue: 'unit' })
+  unit: PriceUnit;
 
   @Column({ field: 'cost_amount', type: DataType.BIGINT })
   costAmount: string | number | null;

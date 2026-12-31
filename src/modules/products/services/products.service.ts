@@ -21,13 +21,14 @@ const amountView = (amount: string | number | null, currency: string | null): Am
 const toView = (r: Product): ProductView => ({
   id: r.id,
   name: r.name,
+  unit: r.unit,
   cost: amountView(r.costAmount, r.costCurrency),
   price: amountView(r.priceAmount, r.priceCurrency),
   weightKg: r.weightKg == null ? null : Number(r.weightKg),
   archivedAt: r.archivedAt ?? null,
 });
 
-/** The goods a company buys and resells. Not a stock count. */
+/** The goods a company buys and resells. What is in stock is in `stock_lots`. */
 @Injectable()
 export class ProductsService extends ArchivableCrudService<
   Product,
@@ -58,10 +59,12 @@ export class ProductsService extends ArchivableCrudService<
 
   protected attributes(
     _actor: Principal,
-    _row: Product | null,
-    { cost, price }: UpdateProductDto,
+    row: Product | null,
+    { cost, price, unit }: UpdateProductDto,
   ): Promise<Record<string, unknown>> {
     return Promise.resolve({
+      // A kg weighs a kg.
+      ...((unit ?? row?.unit) === 'kg' && { weightKg: null }),
       ...(cost !== undefined && {
         costAmount: cost?.amount ?? null,
         costCurrency: cost?.currency ?? null,

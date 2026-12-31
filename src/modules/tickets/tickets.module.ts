@@ -7,11 +7,13 @@ import {
   Flight,
   Tenant,
   Shipment,
+  StockLot,
   Ticket,
   TicketLeg,
   TicketLegBaggage,
   Traveler,
 } from '../../database/models/index.js';
+import { LegGuardService } from '../../common/travel/leg-guard.service.js';
 import { LegLoadService } from '../../common/travel/leg-load.service.js';
 import { TicketsController } from './controllers/tickets.controller.js';
 import { TicketLegsService } from './services/ticket-legs.service.js';
@@ -28,11 +30,12 @@ import { TicketsService } from './services/tickets.service.js';
       Traveler,
       BaggageType,
       Shipment,
+      StockLot,
       Tenant,
       ExchangeRate,
     ]),
   ],
   controllers: [TicketsController],
-  providers: [TicketsService, TicketLegsService, LegLoadService],
+  providers: [TicketsService, TicketLegsService, LegLoadService, LegGuardService],
 })
 export class TicketsModule {}

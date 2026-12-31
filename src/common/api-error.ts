@@ -81,6 +81,9 @@ export type ErrorCode =
   | 'SHIPMENT_PRICE_LOCKED'
   | 'SHIPMENT_HAS_PAYMENTS'
   | 'GOODS_NOT_FOUND'
+  /** Goods become stock only up to what the line has, and with a known cost. */
+  | 'GOODS_NOT_ENOUGH'
+  | 'GOODS_COST_MISSING'
   /** A shipment has one currency: that of its goods and of the prices entered by hand. */
   | 'GOODS_CURRENCY_MISMATCH'
   /** A conversion was needed and no rate was confirmed for it. */
@@ -95,7 +98,28 @@ export type ErrorCode =
   | 'FILE_NOT_SHAREABLE'
   | 'CHAT_FILE_NOT_FOUND'
   | 'COST_NOT_FOUND'
-  | 'COST_ALREADY_PAID';
+  | 'COST_ALREADY_PAID'
+  /** Half a piece. */
+  | 'QUANTITY_NOT_WHOLE'
+  | 'STOCK_NOT_FOUND'
+  | 'STOCK_NOT_ARRIVED'
+  | 'STOCK_ALREADY_ARRIVED'
+  /** More than there is left, or less than is already gone. */
+  | 'STOCK_NOT_ENOUGH'
+  | 'STOCK_HAS_LOSSES'
+  | 'STOCK_HAS_ORDERS'
+  /** Archiving or removing would orphan stock that came on it. */
+  | 'FLIGHT_HAS_STOCK'
+  | 'TICKET_HAS_STOCK'
+  | 'LEG_HAS_STOCK'
+  | 'ORDER_NOT_FOUND'
+  /** Its goods and prices are fixed once it has a payment or a return. */
+  | 'ORDER_LOCKED'
+  | 'RETURN_NOT_FOUND'
+  | 'RETURN_TOO_MUCH'
+  /** More than the customer is owed. */
+  | 'REFUND_TOO_MUCH'
+  | 'ORDER_HAS_REFUNDS';
 
 export class ApiError extends HttpException {
   constructor(

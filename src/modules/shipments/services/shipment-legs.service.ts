@@ -1,8 +1,7 @@
-import { HttpStatus, Injectable } from '@nestjs/common';
+import { Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
 import { Op, type Transaction, type WhereOptions } from 'sequelize';
 import type { Principal } from '../../auth/auth.types.js';
-import { ApiError } from '../../../common/api-error.js';
 import { paginate, searchWhere, type Paginated } from '../../../common/pagination/index.js';
 import { capacityOf } from '../../../common/travel/capacity.js';
 import { toFlightSummary } from '../../../common/travel/flight-summary.js';
@@ -33,8 +32,6 @@ export class ShipmentLegsService {
     private readonly db: TenantDb,
     private readonly legLoad: LegLoadService,
     @InjectModel(TicketLeg) private readonly legs: typeof TicketLeg,
-    @InjectModel(Ticket) private readonly tickets: typeof Ticket,
-    @InjectModel(Flight) private readonly flights: typeof Flight,
   ) {}
 
   options(actor: Principal, query: LegOptionsQuery): Promise<Paginated<LegView>> {
@@ -95,19 +92,5 @@ export class ShipmentLegsService {
         },
       ]),
     );
-  }
-
-  /**
-   * Checks a leg may take a new shipment. The share locks make this wait for, and block, a concurrent
-   * archive of its ticket or flight.
-   */
-  async assertOpen(tenantId: string, legId: string, tx: Transaction): Promise<void> {
-    const notFound = new ApiError(HttpStatus.NOT_FOUND, 'LEG_NOT_FOUND');
-    const leg = await this.legs.findOne({ where: { id: legId, tenantId }, transaction: tx });
-    if (!leg) throw notFound;
-    const lock = { transaction: tx, lock: tx.LOCK.SHARE };
-    const ticket = await this.tickets.findOne({ where: { id: leg.ticketId }, ...lock });
-    const flight = await this.flights.findOne({ where: { id: leg.flightId }, ...lock });
-    if (!ticket || ticket.archivedAt || !flight || flight.archivedAt) throw notFound;
   }
 }

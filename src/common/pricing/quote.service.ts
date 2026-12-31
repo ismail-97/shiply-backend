@@ -20,6 +20,7 @@ import {
   TicketLeg,
   type PaymentStatus,
 } from '../../database/models/index.js';
+import { goodsAmount } from '../money/goods-amount.js';
 import { lineAmount } from '../money/money.js';
 import { matchPrice, type Route } from './match-price.js';
 import type { QuoteCharge, QuoteLine, QuoteTotal, QuoteView } from './quote.types.js';
@@ -122,7 +123,7 @@ export class QuoteService {
     });
     const paid = new Map<string, number>();
     for (const p of payments)
-      paid.set(p.shipmentId, (paid.get(p.shipmentId) ?? 0) + Number(p.invoiceAmount));
+      paid.set(p.shipmentId!, (paid.get(p.shipmentId!) ?? 0) + Number(p.invoiceAmount));
     return new Map(
       [...totals].map(([id, { currency, total }]) => [
         id,
@@ -179,7 +180,7 @@ export class QuoteService {
           categoryId: null,
           categoryName: r.label,
           description: r.description,
-          quantity: r.quantity!,
+          quantity: Number(r.quantity),
           weightKg: r.weightKg === null ? null : Number(r.weightKg),
           unit: r.unit,
           unitAmount: r.unitAmount === null ? null : Number(r.unitAmount),
@@ -313,11 +314,11 @@ export class QuoteService {
           categoryId: null,
           categoryName: g.product.name,
           description: null,
-          quantity: g.quantity,
+          quantity: Number(g.quantity),
           weightKg: g.weightKg === null ? null : Number(g.weightKg),
-          unit: 'unit',
+          unit: g.unit,
           unitAmount: Number(g.priceAmount),
-          amount: Number(g.priceAmount) * g.quantity,
+          amount: goodsAmount(Number(g.priceAmount), g.quantity),
           manual: false,
         },
       ]);

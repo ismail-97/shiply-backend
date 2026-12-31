@@ -47,6 +47,28 @@ export class PaymentsController {
   }
 
   @Can(AccessPolicy, 'viewMoney')
+  @Post('orders/:id/payments')
+  payOrder(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Body({ schema: createPaymentSchema }) dto: CreatePaymentDto,
+    @Req() req: Request,
+  ) {
+    return this.service.createForOrder(user, id, 'payment', dto, clientMeta(req));
+  }
+
+  @Can(AccessPolicy, 'viewMoney')
+  @Post('orders/:id/refunds')
+  refundOrder(
+    @CurrentUser() user: Principal,
+    @Param('id', { schema: idParamSchema }) id: string,
+    @Body({ schema: createPaymentSchema }) dto: CreatePaymentDto,
+    @Req() req: Request,
+  ) {
+    return this.service.createForOrder(user, id, 'refund', dto, clientMeta(req));
+  }
+
+  @Can(AccessPolicy, 'viewMoney')
   @Post('payments/:id/void')
   @HttpCode(200)
   void(

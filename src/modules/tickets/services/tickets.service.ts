@@ -110,6 +110,8 @@ export class TicketsService extends ArchivableCrudService<
       const ids = legs.map((l) => l.id);
       if (await this.legService.carriesShipments(ids, tx))
         throw new ApiError(HttpStatus.CONFLICT, 'TICKET_HAS_SHIPMENTS');
+      if (await this.legService.carriesStock(ids, tx))
+        throw new ApiError(HttpStatus.CONFLICT, 'TICKET_HAS_STOCK');
       return;
     }
     // Bringing a ticket back must not put the traveler on a flight twice.

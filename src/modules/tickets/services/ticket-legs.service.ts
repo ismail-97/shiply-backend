@@ -11,6 +11,7 @@ import {
   TicketLegBaggage,
   Shipment,
 } from '../../../database/models/index.js';
+import { LegGuardService } from '../../../common/travel/leg-guard.service.js';
 import { LegLoadService } from '../../../common/travel/leg-load.service.js';
 import { MAX_FILES } from '../../attachments/schemas/attachments.schemas.js';
 import type { LegInput } from '../schemas/tickets.schemas.js';
@@ -26,6 +27,7 @@ export class TicketLegsService {
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
     @InjectModel(Attachment) private readonly files: typeof Attachment,
     private readonly legLoad: LegLoadService,
+    private readonly legGuard: LegGuardService,
   ) {}
 
   /** Whether any live shipment rides one of these legs. */
@@ -35,6 +37,10 @@ export class TicketLegsService {
       transaction: tx,
     });
     return count > 0;
+  }
+
+  carriesStock(legIds: string[], tx: Transaction): Promise<boolean> {
+    return this.legGuard.carriesStock(legIds, tx);
   }
 
   loads(legIds: string[], tx: Transaction): Promise<Map<string, number>> {
@@ -94,6 +100,8 @@ export class TicketLegsService {
       (await this.shipments.count({ where: { ticketLegId: removed }, transaction: tx }))
     )
       throw new ApiError(HttpStatus.CONFLICT, 'LEG_HAS_SHIPMENTS');
+    if (removed.length && (await this.legGuard.carriesStock(removed, tx)))
+      throw new ApiError(HttpStatus.CONFLICT, 'LEG_HAS_STOCK');
     const legIds: string[] = [];
     for (const { input: leg, existing } of matched) {
       const row = existing
@@ -112,6 +120,7 @@ export class TicketLegsService {
     }
     if (removed.length) {
       await this.moveFiles(tenantId, removed, legIds[0], tx);
+      await this.legGuard.releaseArchivedStock(removed, tx);
       await this.legs.destroy({ where: { id: removed, tenantId }, transaction: tx });
     }
   }

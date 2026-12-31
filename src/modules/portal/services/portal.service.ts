@@ -142,7 +142,7 @@ export class PortalService {
     const goods = await this.goods.findAll({
       where: { shipmentId: rows.map((r) => r.id) },
       // The cost is not theirs to see, so it is not even read.
-      attributes: ['shipmentId', 'quantity', 'weightKg'],
+      attributes: ['shipmentId', 'unit', 'quantity', 'weightKg'],
       include: [{ model: Product, attributes: ['name'] }],
       order: [['position', 'ASC']],
       transaction: tx,
@@ -177,7 +177,8 @@ export class PortalService {
         })),
         goods: ownGoods.map((g) => ({
           productName: g.product.name,
-          quantity: g.quantity,
+          unit: g.unit,
+          quantity: Number(g.quantity),
           weightKg: g.weightKg === null ? null : Number(g.weightKg),
         })),
         weightKg: sumKg([...own, ...ownGoods].map((i) => i.weightKg ?? 0)),

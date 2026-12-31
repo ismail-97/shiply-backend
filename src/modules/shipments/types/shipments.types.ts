@@ -2,6 +2,7 @@ import type { FlightSummary } from '../../../common/travel/flight-summary.js';
 import type {
   ConfirmedRate,
   PaymentStatus,
+  PriceUnit,
   ShipmentStatus,
 } from '../../../database/models/index.js';
 
@@ -10,7 +11,7 @@ export interface LegView {
   travelerName: string;
   flight: FlightSummary;
   capacityKg: number;
-  /** Weight of all live shipments on the leg; above capacity means overbooked. */
+  /** Weight of all live shipments and stock on the leg; above capacity means overbooked. */
   loadKg: number;
 }
 
@@ -28,10 +29,11 @@ export interface ShipmentGoodsView {
   id: string;
   productId: string;
   productName: string;
+  unit: PriceUnit;
   quantity: number;
   /** Of the whole line. */
   weightKg: number | null;
-  /** One piece, in minor units of the shipment's `goodsCurrency`. */
+  /** One piece or kg, in minor units of the shipment's `goodsCurrency`. */
   price: number;
 }
 
@@ -40,7 +42,7 @@ export interface GoodsCostsView {
   baseCurrency: string;
   lines: {
     id: string;
-    /** `amount` is one piece, `baseAmount` the whole line. Null until someone fills it in. */
+    /** `amount` is one piece or kg, `baseAmount` the whole line. Null until someone fills it in. */
     cost: {
       amount: number;
       currency: string;

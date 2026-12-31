@@ -8,20 +8,44 @@ import type { Paginated } from '../../../common/pagination/index.js';
 import { escapeLike } from '../../../common/pagination/utils/paginate.js';
 import { QuoteService } from '../../../common/pricing/quote.service.js';
 import { formatLocalTime } from '../../../common/travel/local-time.js';
-import { Cost, Customer, Shipment, Tenant, TicketLeg } from '../../../database/models/index.js';
+import {
+  Cost,
+  Customer,
+  Shipment,
+  Tenant,
+  TicketLeg,
+  type PriceUnit,
+} from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import type { MonthReportQuery, TripReportQuery } from '../schemas/reports.schemas.js';
 import type {
+  LooseStockMonth,
+  LooseStockTotals,
   Missing,
   MonthReport,
   TripDetail,
   TripReport,
   TripShipment,
+  TripStock,
 } from '../types/reports.types.js';
+import { STOCK } from './stock-query.js';
 import { TRIPS } from './trip-query.js';
 
-/** pg returns bigint and numeric as strings. */
-interface TripRow {
+/** The sums a trip and a month have in common. pg returns bigint and numeric as strings. */
+type AmountColumn =
+  | 'revenue'
+  | 'collected'
+  | 'share'
+  | 'other_costs'
+  | 'shipment_costs'
+  | 'goods_costs'
+  | 'goods_revenue'
+  | 'stock_revenue'
+  | 'stock_costs'
+  | 'stock_losses'
+  | 'stock_open_cost';
+
+interface TripRow extends Record<AmountColumn, string | null> {
   ticket_id: string;
   traveler_name: string;
   booking_ref: string | null;
@@ -29,29 +53,65 @@ interface TripRow {
   route: string;
   shipments: string;
   awaiting: string;
-  revenue: string;
-  collected: string;
-  share: string | null;
-  other_costs: string;
-  shipment_costs: string;
-  goods_costs: string;
+  stock_open: boolean;
   missing: Missing[];
   total: string;
 }
 
-type MonthRow = Record<
-  | 'trips'
-  | 'incomplete'
-  | 'awaiting'
+type MonthRow = Record<AmountColumn, string | null> &
+  Record<'month' | 'trips' | 'incomplete' | 'open' | 'awaiting' | 'total', string>;
+
+type LooseRow = Record<'revenue' | 'collected' | 'costs' | 'losses' | 'incomplete', string | null>;
+
+interface StockRow extends Record<
+  | 'id'
+  | 'product_name'
+  | 'quantity'
+  | 'sold'
+  | 'lost'
+  | 'open'
+  | 'unpaid'
   | 'revenue'
-  | 'collected'
-  | 'share'
-  | 'other_costs'
-  | 'shipment_costs'
-  | 'goods_costs'
-  | 'total',
-  string | null
-> & { month: string };
+  | 'sold_cost'
+  | 'lost_cost',
+  string
+> {
+  unit: PriceUnit;
+}
+
+/** Sums over sales and losses of stock without a ticket. */
+const LOOSE_SUMS = `
+  sum(revenue) FILTER (WHERE known) AS revenue,
+  sum(collected) FILTER (WHERE known) AS collected,
+  sum(cost) FILTER (WHERE known AND kind = 'sold') AS costs,
+  sum(cost) FILTER (WHERE known AND kind = 'lost') AS losses,
+  count(*) FILTER (WHERE NOT known) AS incomplete`;
+const LOOSE_MOVES = `(SELECT *, revenue IS NOT NULL AND cost IS NOT NULL AS known
+  FROM stock_moves WHERE ticket_leg_id IS NULL) m`;
+
+/** What every report subtracts from its revenue. */
+const profitOf = (r: ReturnType<typeof amountsOf>) =>
+  r.revenue -
+  r.ticketShare -
+  r.otherCosts -
+  r.shipmentCosts -
+  r.goodsCosts -
+  r.stockCosts -
+  r.stockLosses;
+
+const amountsOf = (r: Record<AmountColumn, string | null>) => ({
+  revenue: Number(r.revenue ?? 0),
+  collected: Number(r.collected ?? 0),
+  ticketShare: Number(r.share ?? 0),
+  otherCosts: Number(r.other_costs ?? 0),
+  shipmentCosts: Number(r.shipment_costs ?? 0),
+  goodsCosts: Number(r.goods_costs ?? 0),
+  goodsRevenue: Number(r.goods_revenue ?? 0),
+  stockRevenue: Number(r.stock_revenue ?? 0),
+  stockCosts: Number(r.stock_costs ?? 0),
+  stockLosses: Number(r.stock_losses ?? 0),
+  stockOpenCosts: Number(r.stock_open_cost ?? 0),
+});
 
 const metaOf = (page: number, limit: number, total: number) => {
   const totalPages = Math.max(1, Math.ceil(total / limit));
@@ -124,6 +184,12 @@ export class ReportsService {
            sum(other_costs) ${complete} AS other_costs,
            sum(shipment_costs) ${complete} AS shipment_costs,
            sum(goods_costs) ${complete} AS goods_costs,
+           sum(goods_revenue) ${complete} AS goods_revenue,
+           sum(stock_revenue) ${complete} AS stock_revenue,
+           sum(stock_costs) ${complete} AS stock_costs,
+           sum(stock_losses) ${complete} AS stock_losses,
+           sum(stock_open_cost) ${complete} AS stock_open_cost,
+           count(*) FILTER (WHERE cardinality(missing) = 0 AND stock_open) AS open,
            count(*) OVER () AS total
          FROM trips GROUP BY month ORDER BY month DESC LIMIT :limit OFFSET :offset`,
         { tenantId: actor.tenantId, base, limit, offset: (page - 1) * limit },
@@ -132,23 +198,15 @@ export class ReportsService {
       return {
         baseCurrency: base,
         items: rows.map((r) => {
-          const revenue = Number(r.revenue ?? 0);
-          const ticketShare = Number(r.share ?? 0);
-          const otherCosts = Number(r.other_costs ?? 0);
-          const shipmentCosts = Number(r.shipment_costs ?? 0);
-          const goodsCosts = Number(r.goods_costs ?? 0);
+          const amounts = amountsOf(r);
           return {
             month: r.month,
             trips: Number(r.trips),
             incomplete: Number(r.incomplete),
+            open: Number(r.open),
             awaiting: Number(r.awaiting),
-            revenue,
-            collected: Number(r.collected ?? 0),
-            ticketShare,
-            otherCosts,
-            shipmentCosts,
-            goodsCosts,
-            profit: revenue - ticketShare - otherCosts - shipmentCosts - goodsCosts,
+            ...amounts,
+            profit: profitOf(amounts),
           };
         }),
         meta: metaOf(page, limit, Number(rows[0]?.total ?? 0)),
@@ -169,8 +227,86 @@ export class ReportsService {
         ...this.tripOf(row),
         baseCurrency: base,
         items: await this.shipmentsOf(actor, ticketId, base, tx),
+        stock: await this.stockOf(actor, ticketId, base, tx),
       };
     });
+  }
+
+  /** Stock without a ticket has no trip to count in: its profit is on its own, by month of sale. */
+  looseStock(
+    actor: Principal,
+    { page, limit }: MonthReportQuery,
+  ): Promise<Paginated<LooseStockMonth> & { baseCurrency: string; totals: LooseStockTotals }> {
+    return this.run(actor, async (tx) => {
+      const base = await this.baseOf(actor, tx);
+      const bound = { tenantId: actor.tenantId, base };
+      const rows = await this.select<LooseRow & { month: string; total: string }>(
+        `WITH ${STOCK} SELECT month, ${LOOSE_SUMS}, count(*) OVER () AS total
+         FROM ${LOOSE_MOVES} GROUP BY month ORDER BY month DESC LIMIT :limit OFFSET :offset`,
+        { ...bound, limit, offset: (page - 1) * limit },
+        tx,
+      );
+      const [all] = await this.select<LooseRow & { open: string | null; unrated: string }>(
+        `WITH ${STOCK} SELECT ${LOOSE_SUMS},
+           (SELECT sum(open_cost) FROM stock_lines WHERE ticket_leg_id IS NULL) AS open,
+           (SELECT count(*) FROM stock_lines WHERE ticket_leg_id IS NULL AND unrated) AS unrated
+         FROM ${LOOSE_MOVES}`,
+        bound,
+        tx,
+      );
+      return {
+        baseCurrency: base,
+        items: rows.map((r) => ({ month: r.month, ...this.looseOf(r) })),
+        totals: {
+          ...this.looseOf(all),
+          openCosts: Number(all.open ?? 0),
+          incomplete: Number(all.unrated),
+        },
+        meta: metaOf(page, limit, Number(rows[0]?.total ?? 0)),
+      };
+    });
+  }
+
+  private looseOf(r: LooseRow) {
+    const [revenue, costs, losses] = [r.revenue, r.costs, r.losses].map((n) => Number(n ?? 0));
+    return {
+      revenue,
+      collected: Number(r.collected ?? 0),
+      costs,
+      losses,
+      profit: revenue - costs - losses,
+      incomplete: Number(r.incomplete ?? 0),
+    };
+  }
+
+  private async stockOf(
+    actor: Principal,
+    ticketId: string,
+    base: string,
+    tx: Transaction,
+  ): Promise<TripStock[]> {
+    const rows = await this.select<StockRow>(
+      `WITH ${STOCK} SELECT k.*, p.name AS product_name
+         FROM stock_lines k
+         JOIN ticket_legs l ON l.id = k.ticket_leg_id
+         JOIN products p ON p.id = k.product_id
+        WHERE l.ticket_id = :ticketId ORDER BY k.created_at, k.id`,
+      { tenantId: actor.tenantId, base, ticketId },
+      tx,
+    );
+    return rows.map((r) => ({
+      id: r.id,
+      productName: r.product_name,
+      unit: r.unit,
+      quantity: Number(r.quantity),
+      sold: Number(r.sold),
+      lost: Number(r.lost),
+      open: Number(r.open),
+      unpaid: Number(r.unpaid),
+      revenue: Number(r.revenue),
+      cost: Number(r.sold_cost),
+      lostCost: Number(r.lost_cost),
+    }));
   }
 
   private async shipmentsOf(
@@ -226,11 +362,7 @@ export class ReportsService {
   }
 
   private tripOf(r: TripRow): TripReport {
-    const revenue = Number(r.revenue);
-    const ticketShare = Number(r.share ?? 0);
-    const otherCosts = Number(r.other_costs);
-    const shipmentCosts = Number(r.shipment_costs);
-    const goodsCosts = Number(r.goods_costs);
+    const amounts = amountsOf(r);
     return {
       ticketId: r.ticket_id,
       travelerName: r.traveler_name,
@@ -239,15 +371,9 @@ export class ReportsService {
       route: r.route,
       shipments: Number(r.shipments),
       awaiting: Number(r.awaiting),
-      revenue,
-      collected: Number(r.collected),
-      ticketShare,
-      otherCosts,
-      shipmentCosts,
-      goodsCosts,
-      profit: r.missing.length
-        ? null
-        : revenue - ticketShare - otherCosts - shipmentCosts - goodsCosts,
+      ...amounts,
+      stockOpen: r.stock_open,
+      profit: r.missing.length ? null : profitOf(amounts),
       missing: r.missing,
     };
   }

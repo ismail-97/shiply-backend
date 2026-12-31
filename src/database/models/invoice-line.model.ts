@@ -26,8 +26,9 @@ export class InvoiceLine extends Model {
   @Column(DataType.TEXT)
   unit: PriceUnit | null;
 
-  @Column(DataType.INTEGER)
-  quantity: number | null;
+  /** pg returns numeric as a string. */
+  @Column(DataType.DECIMAL(9, 3))
+  quantity: string | number | null;
 
   @Column({ field: 'weight_kg', type: DataType.DECIMAL(8, 2) })
   weightKg: string | number | null;

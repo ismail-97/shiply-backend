@@ -1,8 +1,18 @@
-import type { ConfirmedRate } from '../../../database/models/index.js';
+import type { ConfirmedRate, PaymentKind } from '../../../database/models/index.js';
 
+interface PaidFor {
+  id: string;
+  number: number;
+  customerName: string;
+}
+
+/** For a shipment or for an order, never both. */
 export interface PaymentView {
   id: string;
-  shipment: { id: string; number: number; customerName: string };
+  /** A refund is money given back; amounts are positive either way. */
+  kind: PaymentKind;
+  shipment: PaidFor | null;
+  order: PaidFor | null;
   amount: number;
   currency: string;
   /** What it settled, in `invoiceCurrency`. */

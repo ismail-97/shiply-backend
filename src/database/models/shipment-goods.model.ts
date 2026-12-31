@@ -7,12 +7,12 @@ import {
   PrimaryKey,
   Table,
 } from 'sequelize-typescript';
-import type { ConfirmedRate } from './money.js';
+import type { ConfirmedRate, PriceUnit } from './money.js';
 import { Product } from './product.model.js';
 import type { Relation } from './relation.js';
 
 /**
- * RLS: tenant-scoped. Cost and price are of one piece; weight and `costBaseAmount` are of the whole
+ * RLS: tenant-scoped. Cost and price are of one piece or kg; weight and `costBaseAmount` are of the whole
  * line. The cost is for owner and admin only.
  */
 @Table({ tableName: 'shipment_goods', underscored: true, timestamps: false })
@@ -34,10 +34,13 @@ export class ShipmentGoods extends Model {
   @BelongsTo(() => Product)
   product: Relation<Product>;
 
-  @Column(DataType.INTEGER)
-  quantity: number;
+  @Column({ type: DataType.TEXT, defaultValue: 'unit' })
+  unit: PriceUnit;
 
-  /** pg returns numeric as a string. */
+  /** Whole for pieces. pg returns numeric as a string. */
+  @Column(DataType.DECIMAL(9, 3))
+  quantity: string | number;
+
   @Column({ field: 'weight_kg', type: DataType.DECIMAL(8, 2) })
   weightKg: string | number | null;
 

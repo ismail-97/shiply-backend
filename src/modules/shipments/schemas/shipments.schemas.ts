@@ -4,7 +4,7 @@ import {
   archivedFilter,
   optionalText,
 } from '../../../common/master-data/schemas/master.schemas.js';
-import { pieceAmount } from '../../../common/money/money.schemas.js';
+import { goodsQuantity, pieceAmount } from '../../../common/money/money.schemas.js';
 import { listQuerySchema } from '../../../common/pagination/index.js';
 import { PAYMENT_STATUSES, SHIPMENT_STATUSES } from '../../../database/models/index.js';
 import { rateSchema } from '../../payments/schemas/payments.schemas.js';
@@ -19,7 +19,7 @@ const itemSchema = z.object({
 
 const items = z.array(itemSchema).max(50);
 
-/** What one piece was bought for. */
+/** What one piece or kg was bought for. */
 const goodsCostSchema = z.object({
   amount: pieceAmount,
   currency: z.enum(CURRENCIES),
@@ -31,10 +31,10 @@ const goodsLineSchema = z.object({
   /** The line it was, on an update. Without it the line is new. */
   id: z.uuid().optional(),
   productId: z.uuid(),
-  quantity: z.number().int().min(1).max(100_000),
-  /** Weight of the whole line. */
+  quantity: goodsQuantity,
+  /** Weight of the whole line. Goods counted in kg weigh their quantity instead. */
   weightKg: z.number().positive().max(999_999).multipleOf(0.01).nullish(),
-  /** One piece, in `goods.currency`. */
+  /** One piece or kg, in `goods.currency`. */
   price: pieceAmount,
   /** Owner and admin only. Left out, the line keeps the cost it has. */
   cost: goodsCostSchema.nullable().optional(),

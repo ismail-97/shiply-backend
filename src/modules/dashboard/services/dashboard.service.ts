@@ -3,23 +3,66 @@ import { InjectModel } from '@nestjs/sequelize';
 import { Op, QueryTypes, type Transaction } from 'sequelize';
 import { Sequelize } from 'sequelize-typescript';
 import type { Principal } from '../../auth/auth.types.js';
+import { OrderLedgerService } from '../../../common/orders/order-ledger.service.js';
+import { roleAllows } from '../../../common/permissions/utils/role-allows.js';
 import {
   visibleShipments,
   visibleShipmentsSql,
 } from '../../../common/permissions/utils/visible-shipments.js';
 import { QuoteService } from '../../../common/pricing/quote.service.js';
-import { SHIPMENT_STATUSES, Shipment, type PaymentStatus } from '../../../database/models/index.js';
+import {
+  Order,
+  SHIPMENT_STATUSES,
+  Shipment,
+  type PaymentStatus,
+} from '../../../database/models/index.js';
 import { TenantDb } from '../../../database/tenant-db.service.js';
 import { FlightsService } from '../../flights/services/flights.service.js';
 import type { FlightView } from '../../flights/types/flights.types.js';
 import type { DashboardQuery } from '../schemas/dashboard.schemas.js';
-import type { DashboardFlight, DashboardView, OpenStatus, Owed } from '../types/dashboard.types.js';
+import type {
+  DashboardFlight,
+  DashboardView,
+  OpenStatus,
+  Owed,
+  ToCollect,
+} from '../types/dashboard.types.js';
 
 /** Each half of the dashboard grows to this many flights. */
 const MAX_UPCOMING = 10;
 const RECENT = 10;
 
 const OPEN_STATUSES = SHIPMENT_STATUSES.filter((s): s is OpenStatus => s !== 'delivered');
+
+interface Balance {
+  status: string;
+  currency: string;
+  /** Null while something in it has no price. */
+  balance: number | null;
+}
+
+/** Counts what is unpaid and partly paid, and adds up what is still owed on each. */
+function summed(rows: Balance[]): ToCollect {
+  const owedOn = (status: PaymentStatus): Owed => {
+    const amounts = new Map<string, number>();
+    let unpriced = 0;
+    for (const { currency, balance } of rows.filter((r) => r.status === status)) {
+      if (balance === null) unpriced++;
+      else if (balance > 0) amounts.set(currency, (amounts.get(currency) ?? 0) + balance);
+    }
+    return {
+      amounts: [...amounts]
+        .map(([currency, amount]) => ({ currency, amount }))
+        .sort((a, b) => a.currency.localeCompare(b.currency)),
+      unpriced,
+    };
+  };
+  const count = (status: PaymentStatus) => rows.filter((r) => r.status === status).length;
+  return {
+    payments: { unpaid: count('unpaid'), partial: count('partial') },
+    owed: { unpaid: owedOn('unpaid'), partial: owedOn('partial') },
+  };
+}
 
 /** What the staff landing page shows: flights to prepare for, and where the shipments stand. */
 @Injectable()
@@ -29,7 +72,9 @@ export class DashboardService {
     private readonly sequelize: Sequelize,
     private readonly flights: FlightsService,
     private readonly quotes: QuoteService,
+    private readonly ledger: OrderLedgerService,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
+    @InjectModel(Order) private readonly orders: typeof Order,
   ) {}
 
   get(actor: Principal, { today }: DashboardQuery): Promise<DashboardView> {
@@ -41,6 +86,7 @@ export class DashboardService {
       const shipmentsOf = await this.shipmentsPerFlight(actor, flightIds, tx);
       const byStatus = await this.countByStatus(actor, tx);
       const collect = await this.toCollect(actor, tx);
+      const orders = await this.ordersToCollect(actor, tx);
       const view = (f: FlightView): DashboardFlight => ({
         id: f.id,
         flightNumber: f.flightNumber,
@@ -53,7 +99,7 @@ export class DashboardService {
         loadKg: f.loadKg,
         capacityKg: f.capacityKg,
       });
-      return { soon: soon.map(view), recent: recent.map(view), byStatus, ...collect };
+      return { soon: soon.map(view), recent: recent.map(view), byStatus, ...collect, orders };
     });
   }
 
@@ -95,7 +141,7 @@ export class DashboardService {
   }
 
   /** Counts the shipments to collect money for, and adds up what they still owe. */
-  private async toCollect(actor: Principal, tx: Transaction) {
+  private async toCollect(actor: Principal, tx: Transaction): Promise<ToCollect> {
     const rows = await this.shipments.findAll({
       where: {
         [Op.and]: [
@@ -113,25 +159,25 @@ export class DashboardService {
       transaction: tx,
     });
     const balances = await this.quotes.balances(rows, tx);
-    const owedOn = (status: PaymentStatus): Owed => {
-      const amounts = new Map<string, number>();
-      let unpriced = 0;
-      for (const { id } of rows.filter((r) => r.paymentStatus === status)) {
-        const { currency, balance } = balances.get(id)!;
-        if (balance === null) unpriced++;
-        else if (balance > 0) amounts.set(currency, (amounts.get(currency) ?? 0) + balance);
-      }
-      return {
-        amounts: [...amounts]
-          .map(([currency, amount]) => ({ currency, amount }))
-          .sort((a, b) => a.currency.localeCompare(b.currency)),
-        unpriced,
-      };
-    };
-    const count = (status: PaymentStatus) => rows.filter((r) => r.paymentStatus === status).length;
-    return {
-      payments: { unpaid: count('unpaid'), partial: count('partial') },
-      owed: { unpaid: owedOn('unpaid'), partial: owedOn('partial') },
-    };
+    return summed(rows.map((r) => ({ status: r.paymentStatus, ...balances.get(r.id)! })));
+  }
+
+  /** The same for orders, which only some may see. */
+  private async ordersToCollect(actor: Principal, tx: Transaction): Promise<ToCollect | null> {
+    if (!roleAllows(actor.role, 'viewMoney')) return null;
+    const rows = await this.orders.findAll({
+      where: { tenantId: actor.tenantId, status: ['unpaid', 'partial'] },
+      transaction: tx,
+    });
+    const figures = await this.ledger.figuresOf(
+      rows.map((r) => r.id),
+      tx,
+    );
+    return summed(
+      rows.map(({ id, status, currency }) => {
+        const { total, paid } = figures.get(id)!;
+        return { status, currency, balance: total - paid };
+      }),
+    );
   }
 }

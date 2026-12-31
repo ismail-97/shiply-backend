@@ -1,0 +1,109 @@
+import { HttpStatus, Injectable } from '@nestjs/common';
+import { InjectModel } from '@nestjs/sequelize';
+import { QueryTypes, type Transaction } from 'sequelize';
+import { Sequelize } from 'sequelize-typescript';
+import {
+  Airline,
+  Flight,
+  StockLot,
+  Ticket,
+  TicketLeg,
+  Traveler,
+} from '../../database/models/index.js';
+import { ApiError } from '../api-error.js';
+import { exact } from '../money/quantity.js';
+import { toFlightSummary, type FlightSummary } from '../travel/flight-summary.js';
+
+const lostOf = (lot: string) => `(
+  SELECT coalesce(sum(x.quantity), 0) FROM stock_losses x
+   WHERE x.stock_lot_id = ${lot} AND x.archived_at IS NULL)`;
+
+/** What orders took and did not give back. */
+const soldOf = (lot: string) => `((
+  SELECT coalesce(sum(o.quantity), 0) FROM order_lines o WHERE o.stock_lot_id = ${lot}) - (
+  SELECT coalesce(sum(r.quantity), 0) FROM order_returns r JOIN order_lines o ON o.id = r.order_line_id
+   WHERE o.stock_lot_id = ${lot} AND r.archived_at IS NULL))`;
+
+/** What is left of a row of a `StockLot` query. */
+export const LEFT = `"StockLot"."quantity" - ${lostOf('"StockLot"."id"')} - ${soldOf('"StockLot"."id"')}`;
+
+export interface LotFigures {
+  lost: number;
+  sold: number;
+  left: number;
+}
+
+/** The ticket goods came with. */
+export interface StockSource {
+  id: string;
+  legId: string;
+  travelerName: string;
+  flight: FlightSummary;
+}
+
+/** How much of each lot is still there: always added up, never stored. Runs in the caller's tx. */
+@Injectable()
+export class StockLedgerService {
+  constructor(
+    private readonly sequelize: Sequelize,
+    @InjectModel(StockLot) private readonly lots: typeof StockLot,
+    @InjectModel(TicketLeg) private readonly legs: typeof TicketLeg,
+  ) {}
+
+  /**
+   * The row locks keep two people from taking the same goods. Always in the same order, so that two
+   * orders of the same lots wait for each other instead of failing.
+   */
+  async lock(tenantId: string, ids: string[], tx: Transaction): Promise<Map<string, StockLot>> {
+    const wanted = [...new Set(ids)];
+    const rows = await this.lots.findAll({
+      where: { id: wanted, tenantId, archivedAt: null },
+      order: [['id', 'ASC']],
+      transaction: tx,
+      lock: tx.LOCK.UPDATE,
+    });
+    if (rows.length !== wanted.length) throw new ApiError(HttpStatus.NOT_FOUND, 'STOCK_NOT_FOUND');
+    return new Map(rows.map((r) => [r.id, r]));
+  }
+
+  async figures(ids: string[], tx: Transaction): Promise<Map<string, LotFigures>> {
+    if (ids.length === 0) return new Map();
+    const rows = await this.sequelize.query<Record<'id' | 'quantity' | 'lost' | 'sold', string>>(
+      `SELECT s.id, s.quantity, ${lostOf('s.id')} AS lost, ${soldOf('s.id')} AS sold
+         FROM stock_lots s WHERE s.id IN (:ids)`,
+      { replacements: { ids }, type: QueryTypes.SELECT, transaction: tx },
+    );
+    return new Map(
+      rows.map((r) => {
+        const [lost, sold] = [Number(r.lost), Number(r.sold)];
+        return [r.id, { lost, sold, left: exact(Number(r.quantity) - lost - sold) }];
+      }),
+    );
+  }
+
+  /** By leg id. */
+  async sources(
+    legIds: (string | null)[],
+    tx: Transaction,
+  ): Promise<Map<string | null, StockSource>> {
+    const legs = await this.legs.findAll({
+      where: { id: legIds.filter((id) => id !== null) },
+      include: [
+        { model: Flight, include: [Airline] },
+        { model: Ticket, include: [Traveler] },
+      ],
+      transaction: tx,
+    });
+    return new Map(
+      legs.map((l) => [
+        l.id,
+        {
+          id: l.ticketId,
+          legId: l.id,
+          travelerName: l.ticket.traveler.name,
+          flight: toFlightSummary(l.flight),
+        },
+      ]),
+    );
+  }
+}

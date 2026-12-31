@@ -2,6 +2,7 @@ import { Module } from '@nestjs/common';
 import { SequelizeModule } from '@nestjs/sequelize';
 import { LegLimitService } from '../../common/travel/leg-limit.service.js';
 import { PricingCoreModule } from '../../common/pricing/pricing-core.module.js';
+import { LegGuardService } from '../../common/travel/leg-guard.service.js';
 import { LegLoadService } from '../../common/travel/leg-load.service.js';
 import {
   Category,
@@ -17,6 +18,7 @@ import {
   ShipmentGoods,
   ShipmentItem,
   ShipmentStatusHistory,
+  StockLot,
   Tenant,
   Ticket,
   TicketLeg,
@@ -39,6 +41,7 @@ import { ShipmentsService } from './services/shipments.service.js';
       ShipmentItem,
       ShipmentGoods,
       Product,
+      StockLot,
       Tenant,
       ExchangeRate,
       ShipmentStatusHistory,
@@ -60,6 +63,7 @@ import { ShipmentsService } from './services/shipments.service.js';
     ShipmentGoodsService,
     ShipmentLegsService,
     LegLoadService,
+    LegGuardService,
     LegLimitService,
   ],
   exports: [ShipmentsService],

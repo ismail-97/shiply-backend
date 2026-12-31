@@ -1,5 +1,5 @@
 import type { FlightSummary } from '../../../common/travel/flight-summary.js';
-import type { PaymentStatus, ShipmentStatus } from '../../../database/models/index.js';
+import type { PaymentStatus, PriceUnit, ShipmentStatus } from '../../../database/models/index.js';
 
 /** Deliberately separate from the staff view: no traveler, capacity, staff notes or staff names. */
 export interface PortalShipmentView {
@@ -15,7 +15,7 @@ export interface PortalShipmentView {
     phone: string | null;
   };
   items: { categoryName: string; description: string | null; quantity: number; weightKg: number }[];
-  goods: { productName: string; quantity: number; weightKg: number | null }[];
+  goods: { productName: string; unit: PriceUnit; quantity: number; weightKg: number | null }[];
   weightKg: number;
   createdAt: Date;
   /** Only on the single-shipment view. */

@@ -24,6 +24,11 @@ import { FlightTemplate } from './flight-template.model.js';
 import { BaggageType } from './baggage-type.model.js';
 import { Category } from './category.model.js';
 import { Product } from './product.model.js';
+import { StockLot } from './stock-lot.model.js';
+import { StockLoss } from './stock-loss.model.js';
+import { Order } from './order.model.js';
+import { OrderLine } from './order-line.model.js';
+import { OrderReturn } from './order-return.model.js';
 import { Country } from './country.model.js';
 import { Customer } from './customer.model.js';
 import { CustomerAddress } from './customer-address.model.js';
@@ -43,6 +48,9 @@ export * from './money.js';
 export { ATTACHMENT_TARGETS, type AttachmentTarget } from './attachment.model.js';
 export * from './roles.js';
 export * from './shipment-status.js';
+export { LOSS_REASONS, type LossReason } from './stock-loss.model.js';
+export type { PaymentKind } from './payment.model.js';
+export { ORDER_STATUSES, type OrderStatus } from './order.model.js';
 export {
   Cost,
   Attachment,
@@ -70,6 +78,11 @@ export {
   BaggageType,
   Category,
   Product,
+  StockLot,
+  StockLoss,
+  Order,
+  OrderLine,
+  OrderReturn,
   Country,
   Customer,
   CustomerAddress,
@@ -113,6 +126,11 @@ export const MODELS = [
   BaggageType,
   Category,
   Product,
+  StockLot,
+  StockLoss,
+  Order,
+  OrderLine,
+  OrderReturn,
   Country,
   Customer,
   CustomerAddress,

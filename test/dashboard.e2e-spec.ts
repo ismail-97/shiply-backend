@@ -273,6 +273,10 @@ describe('dashboard (e2e)', () => {
       byStatus: { drafted: 0, prepared: 0, on_way: 0, arrived: 0, ready_to_deliver: 0 },
       payments: { unpaid: 0, partial: 0 },
       owed: { unpaid: { amounts: [], unpriced: 0 }, partial: { amounts: [], unpriced: 0 } },
+      orders: {
+        payments: { unpaid: 0, partial: 0 },
+        owed: { unpaid: { amounts: [], unpriced: 0 }, partial: { amounts: [], unpriced: 0 } },
+      },
     });
   });
 
