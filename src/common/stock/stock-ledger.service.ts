@@ -9,6 +9,7 @@ import {
   Ticket,
   TicketLeg,
   Traveler,
+  type PriceUnit,
 } from '../../database/models/index.js';
 import { ApiError } from '../api-error.js';
 import { exact } from '../money/quantity.js';
@@ -51,6 +52,52 @@ export interface StockTotals extends StockWeight {
 interface CurrencyAmount {
   currency: string;
   amount: number;
+}
+
+/** What one piece or kg goes for, from the lowest to the highest of the lots. */
+export interface AmountRange {
+  currency: string;
+  min: number;
+  max: number;
+}
+
+/** What is here of one product, over all its lots. */
+export interface StockedProduct {
+  id: string;
+  name: string;
+  unit: PriceUnit;
+  quantity: number;
+  cost: AmountRange[];
+  /** Suggested. Empty when no lot has a price. */
+  price: AmountRange[];
+}
+
+interface ProductRow {
+  id: string;
+  name: string;
+  unit: PriceUnit;
+  quantity: string;
+  costCurrency: string;
+  costMin: string;
+  costMax: string;
+  priceCurrency: string | null;
+  priceMin: string | null;
+  priceMax: string | null;
+}
+
+function addRange(
+  ranges: AmountRange[],
+  currency: string | null,
+  min: string | null,
+  max: string | null,
+) {
+  if (currency === null) return;
+  const known = ranges.find((r) => r.currency === currency);
+  if (!known) ranges.push({ currency, min: Number(min), max: Number(max) });
+  else {
+    known.min = Math.min(known.min, Number(min));
+    known.max = Math.max(known.max, Number(max));
+  }
 }
 
 interface TotalsRow {
@@ -147,6 +194,37 @@ export class StockLedgerService {
       price: perCurrency(rows.map((r) => ({ currency: r.priceCurrency, amount: r.price }))),
       unpriced: sum((r) => (r.priceCurrency === null ? r.lots : '0')),
     };
+  }
+
+  /** Every product that arrived and is left, by name. One counted in both units is there twice. */
+  async products(tenantId: string, tx: Transaction): Promise<StockedProduct[]> {
+    const rows = await this.sequelize.query<ProductRow>(
+      `SELECT p.id, p.name, l.unit, sum(l.rest) AS quantity,
+              l.cost_currency AS "costCurrency",
+              min(l.cost_amount) AS "costMin", max(l.cost_amount) AS "costMax",
+              l.price_currency AS "priceCurrency",
+              min(l.price_amount) AS "priceMin", max(l.price_amount) AS "priceMax"
+         FROM (SELECT s.*, s.quantity - ${lostOf('s.id')} - ${soldOf('s.id')} AS rest
+                 FROM stock_lots s
+                WHERE s.tenant_id = :tenantId AND s.archived_at IS NULL
+                  AND s.arrived_at IS NOT NULL) l
+         JOIN products p ON p.id = l.product_id
+        WHERE l.rest > 0
+        GROUP BY p.id, p.name, l.unit, l.cost_currency, l.price_currency
+        ORDER BY lower(p.name), p.id, l.unit, l.cost_currency, l.price_currency`,
+      { replacements: { tenantId }, type: QueryTypes.SELECT, transaction: tx },
+    );
+    const products = new Map<string, StockedProduct>();
+    for (const r of rows) {
+      const { id, name, unit } = r;
+      const key = `${id}:${unit}`;
+      const product = products.get(key) ?? { id, name, unit, quantity: 0, cost: [], price: [] };
+      product.quantity = exact(product.quantity + Number(r.quantity));
+      addRange(product.cost, r.costCurrency, r.costMin, r.costMax);
+      addRange(product.price, r.priceCurrency, r.priceMin, r.priceMax);
+      products.set(key, product);
+    }
+    return [...products.values()];
   }
 
   /** By leg id. */

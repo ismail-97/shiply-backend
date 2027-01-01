@@ -59,6 +59,12 @@ export class StockController {
   }
 
   @Can(AccessPolicy, 'viewMoney')
+  @Get('stock/products')
+  products(@CurrentUser() user: Principal) {
+    return this.service.byProduct(user);
+  }
+
+  @Can(AccessPolicy, 'viewMoney')
   @Post('stock')
   create(
     @CurrentUser() user: Principal,

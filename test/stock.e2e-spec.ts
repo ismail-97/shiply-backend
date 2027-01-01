@@ -242,6 +242,52 @@ describe('stock (e2e)', () => {
     await get(await invite(c.token), '/stock/weight', 403);
   });
 
+  it('adds up what is here of each product', async () => {
+    const c = await company();
+    const products = (token = c.token) => get(token, '/stock/products');
+    await post(c.token, '/stock', tenKg(c, c.legId)); // still on the way
+    expect(await products()).toEqual([]);
+    const first = await post(c.token, '/stock', tenKg(c, null));
+    await post(c.token, `/stock/${first.id}/losses`, { quantity: 0.5, reason: 'expired' });
+    await post(c.token, '/stock', {
+      ...tenKg(c, null),
+      cost: { amount: 12_000, currency: 'EGP' },
+      price: null,
+    });
+    await post(c.token, '/stock', {
+      ...tenKg(c, null),
+      quantity: 1,
+      cost: { amount: 1_000, currency: 'TRY', rate: TRY(1.2) },
+      price: { amount: 25_000, currency: 'EGP' },
+    });
+    const gone = { ...tenKg(c, null), productId: c.perfume.id, quantity: 2, price: null };
+    const lot = await post(c.token, '/stock', gone);
+    const perfume = {
+      id: c.perfume.id,
+      name: 'Perfume',
+      unit: 'unit',
+      quantity: 2,
+      cost: [{ currency: 'EGP', min: 10_000, max: 10_000 }],
+      price: [],
+    };
+    const biscuit = {
+      id: c.biscuit.id,
+      name: 'Biscuit',
+      unit: 'kg',
+      quantity: 20.5,
+      cost: [
+        { currency: 'EGP', min: 10_000, max: 12_000 },
+        { currency: 'TRY', min: 1_000, max: 1_000 },
+      ],
+      price: [{ currency: 'EGP', min: 20_000, max: 25_000 }],
+    };
+    expect(await products()).toEqual([biscuit, perfume]);
+    await post(c.token, `/stock/${lot.id}/losses`, { quantity: 2, reason: 'damaged' });
+    expect(await products()).toEqual([biscuit]);
+    expect(await products((await company()).token)).toEqual([]);
+    await get(await invite(c.token), '/stock/products', 403);
+  });
+
   it('puts what is here on the dashboard, with its cost and suggested price', async () => {
     const c = await company();
     const stock = async (token = c.token) =>

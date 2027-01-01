@@ -19,6 +19,7 @@ import {
   StockLedgerService,
   type LotFigures,
   type StockWeight,
+  type StockedProduct,
 } from '../../../common/stock/stock-ledger.service.js';
 import { LegGuardService } from '../../../common/travel/leg-guard.service.js';
 import {
@@ -97,6 +98,11 @@ export class StockService {
       const { weightKg, unweighedPieces } = await this.ledger.totals(actor.tenantId, tx);
       return { weightKg, unweighedPieces };
     });
+  }
+
+  /** The same goods as `weight`, by product. */
+  byProduct(actor: Principal): Promise<StockedProduct[]> {
+    return this.run(actor, (tx) => this.ledger.products(actor.tenantId, tx));
   }
 
   async create(actor: Principal, dto: CreateStockDto, meta: ClientMeta): Promise<StockView> {
