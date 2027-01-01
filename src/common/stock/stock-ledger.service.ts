@@ -39,6 +39,39 @@ export interface StockWeight {
   unweighedPieces: number;
 }
 
+export interface StockTotals extends StockWeight {
+  /** What the goods that are left had cost, in minor units of the company's currency. */
+  cost: CurrencyAmount[];
+  /** What they would bring at their suggested prices. Nothing is converted. */
+  price: CurrencyAmount[];
+  /** Lots that `price` leaves out because nobody suggested one. */
+  unpriced: number;
+}
+
+interface CurrencyAmount {
+  currency: string;
+  amount: number;
+}
+
+interface TotalsRow {
+  costCurrency: string;
+  priceCurrency: string | null;
+  lots: string;
+  weight: string;
+  unweighed: string;
+  cost: string;
+  price: string | null;
+}
+
+function perCurrency(rows: { currency: string | null; amount: string | null }[]): CurrencyAmount[] {
+  const amounts = new Map<string, number>();
+  for (const { currency, amount } of rows)
+    if (currency !== null) amounts.set(currency, (amounts.get(currency) ?? 0) + Number(amount));
+  return [...amounts]
+    .map(([currency, amount]) => ({ currency, amount }))
+    .sort((a, b) => a.currency.localeCompare(b.currency));
+}
+
 /** The ticket goods came with. */
 export interface StockSource {
   id: string;
@@ -88,19 +121,32 @@ export class StockLedgerService {
   }
 
   /** Of all that arrived and is left. Pieces weigh their share of what the whole lot weighed. */
-  async weight(tenantId: string, tx: Transaction): Promise<StockWeight> {
-    const [row] = await this.sequelize.query<Record<'weight' | 'unweighed', string>>(
-      `SELECT coalesce(sum(CASE WHEN l.unit = 'kg' THEN l.rest
+  async totals(tenantId: string, tx: Transaction): Promise<StockTotals> {
+    const rows = await this.sequelize.query<TotalsRow>(
+      `SELECT l.cost_base_currency AS "costCurrency", l.price_currency AS "priceCurrency",
+              count(*) AS lots,
+              coalesce(sum(CASE WHEN l.unit = 'kg' THEN l.rest
                                 ELSE l.rest * l.weight_kg / l.quantity END), 0) AS weight,
-              coalesce(sum(l.rest) FILTER (WHERE l.unit <> 'kg' AND l.weight_kg IS NULL), 0) AS unweighed
-         FROM (SELECT s.unit, s.quantity, s.weight_kg,
-                      s.quantity - ${lostOf('s.id')} - ${soldOf('s.id')} AS rest
+              coalesce(sum(l.rest) FILTER (WHERE l.unit <> 'kg' AND l.weight_kg IS NULL), 0) AS unweighed,
+              sum(round(l.cost_base_amount * l.rest / l.quantity)) AS cost,
+              sum(round(l.price_amount * l.rest)) AS price
+         FROM (SELECT s.*, s.quantity - ${lostOf('s.id')} - ${soldOf('s.id')} AS rest
                  FROM stock_lots s
                 WHERE s.tenant_id = :tenantId AND s.archived_at IS NULL
-                  AND s.arrived_at IS NOT NULL) l`,
+                  AND s.arrived_at IS NOT NULL) l
+        WHERE l.rest > 0
+        GROUP BY l.cost_base_currency, l.price_currency`,
       { replacements: { tenantId }, type: QueryTypes.SELECT, transaction: tx },
     );
-    return { weightKg: exact(Number(row.weight)), unweighedPieces: Number(row.unweighed) };
+    const sum = (of: (r: TotalsRow) => string | null) =>
+      rows.reduce((total, r) => total + Number(of(r) ?? 0), 0);
+    return {
+      weightKg: exact(sum((r) => r.weight)),
+      unweighedPieces: sum((r) => r.unweighed),
+      cost: perCurrency(rows.map((r) => ({ currency: r.costCurrency, amount: r.cost }))),
+      price: perCurrency(rows.map((r) => ({ currency: r.priceCurrency, amount: r.price }))),
+      unpriced: sum((r) => (r.priceCurrency === null ? r.lots : '0')),
+    };
   }
 
   /** By leg id. */

@@ -242,6 +242,45 @@ describe('stock (e2e)', () => {
     await get(await invite(c.token), '/stock/weight', 403);
   });
 
+  it('puts what is here on the dashboard, with its cost and suggested price', async () => {
+    const c = await company();
+    const stock = async (token = c.token) =>
+      (await get(token, '/dashboard?today=2030-03-10')).stock;
+    const coming = await post(c.token, '/stock', tenKg(c, c.legId));
+    expect(await stock()).toMatchObject({ weightKg: 0, cost: [], price: [], unpriced: 0 });
+    await post(c.token, `/stock/${coming.id}/arrive`, { quantity: 9.5 }, 200);
+    await post(c.token, '/orders', {
+      customerId: c.customer.id,
+      currency: 'EGP',
+      lines: [{ stockLotId: coming.id, quantity: 4, price: 30_000 }],
+    });
+    // Bought in another currency, of which a fifth is lost; sold in a third one.
+    const foreign = await post(c.token, '/stock', {
+      ...tenKg(c, null),
+      cost: { amount: 1_000, currency: 'TRY', rate: TRY(1.2) },
+      price: { amount: 500, currency: 'USD' },
+    });
+    await post(c.token, `/stock/${foreign.id}/losses`, { quantity: 2, reason: 'expired' });
+    await post(c.token, '/stock', {
+      ...tenKg(c, null),
+      productId: c.perfume.id,
+      quantity: 2,
+      price: null,
+    });
+    // 5.5 kg at 100.00, 8 kg at 12.00 and 2 pieces at 100.00.
+    expect(await stock()).toEqual({
+      weightKg: 13.5,
+      unweighedPieces: 2,
+      cost: [{ currency: 'EGP', amount: 55_000 + 9_600 + 20_000 }],
+      price: [
+        { currency: 'EGP', amount: 110_000 },
+        { currency: 'USD', amount: 4_000 },
+      ],
+      unpriced: 1,
+    });
+    expect(await stock(await invite(c.token))).toBeNull();
+  });
+
   it('corrects and removes stock', async () => {
     const c = await company();
     const lot = await post(c.token, '/stock', tenKg(c, null));

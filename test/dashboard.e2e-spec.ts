@@ -277,6 +277,7 @@ describe('dashboard (e2e)', () => {
         payments: { unpaid: 0, partial: 0 },
         owed: { unpaid: { amounts: [], unpriced: 0 }, partial: { amounts: [], unpriced: 0 } },
       },
+      stock: { weightKg: 0, unweighedPieces: 0, cost: [], price: [], unpriced: 0 },
     });
   });
 

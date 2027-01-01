@@ -10,6 +10,7 @@ import {
   visibleShipmentsSql,
 } from '../../../common/permissions/utils/visible-shipments.js';
 import { QuoteService } from '../../../common/pricing/quote.service.js';
+import { StockLedgerService } from '../../../common/stock/stock-ledger.service.js';
 import {
   Order,
   SHIPMENT_STATUSES,
@@ -73,6 +74,7 @@ export class DashboardService {
     private readonly flights: FlightsService,
     private readonly quotes: QuoteService,
     private readonly ledger: OrderLedgerService,
+    private readonly stock: StockLedgerService,
     @InjectModel(Shipment) private readonly shipments: typeof Shipment,
     @InjectModel(Order) private readonly orders: typeof Order,
   ) {}
@@ -87,6 +89,9 @@ export class DashboardService {
       const byStatus = await this.countByStatus(actor, tx);
       const collect = await this.toCollect(actor, tx);
       const orders = await this.ordersToCollect(actor, tx);
+      const stock = roleAllows(actor.role, 'viewMoney')
+        ? await this.stock.totals(actor.tenantId, tx)
+        : null;
       const view = (f: FlightView): DashboardFlight => ({
         id: f.id,
         flightNumber: f.flightNumber,
@@ -99,7 +104,14 @@ export class DashboardService {
         loadKg: f.loadKg,
         capacityKg: f.capacityKg,
       });
-      return { soon: soon.map(view), recent: recent.map(view), byStatus, ...collect, orders };
+      return {
+        soon: soon.map(view),
+        recent: recent.map(view),
+        byStatus,
+        ...collect,
+        orders,
+        stock,
+      };
     });
   }
 

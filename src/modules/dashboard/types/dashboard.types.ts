@@ -1,3 +1,4 @@
+import type { StockTotals } from '../../../common/stock/stock-ledger.service.js';
 import type { ShipmentStatus } from '../../../database/models/index.js';
 
 export interface DashboardFlight {
@@ -39,4 +40,6 @@ export interface DashboardView extends ToCollect {
   byStatus: Record<OpenStatus, number>;
   /** The same of orders from the stock. Null for those who may not see them. */
   orders: ToCollect | null;
+  /** What is in stock right now. Null for those who may not see it. */
+  stock: StockTotals | null;
 }

@@ -134,7 +134,7 @@ Four roles per company: **owner**, **admin**, **editor**, **customer**. Abilitie
 - **Month**: the month of the outbound departure. A round trip counts once.
 - **Stock**: an order counts whole from its first payment, each line for the ticket of its lot, and so does what those goods cost. Losses are a cost at once. What is neither lost nor in a paid order is `stockOpenCosts`, shown beside the profit and never in it: while there is any, the trip is not final (`stockOpen`). An order in another currency is worth the money kept, plus what is still open at the weighted rate of its payments. Shares are cut from running totals, so they always add up (`stock-query.ts`). Goods for a known customer (`goodsRevenue`, `goodsCosts`) stay apart from stock.
 - **Stock without a ticket** has a profit of its own (`GET /reports/stock`): sales by the month of the order's first payment, losses by the month they were recorded. It is in no trip and in no month of the trips.
-- **Dashboard**: what unpaid and partly paid orders still owe, per currency (`orders`), for owner and admin only.
+- **Dashboard**: what unpaid and partly paid orders still owe, per currency (`orders`), and what is in stock right now (`stock`: weight, cost, and worth at the suggested prices per currency; lots without a price are counted in `unpriced`). Both for owner and admin only.
 
 ## Phase 8: hardening and launch
 - Security headers on both apps (Helmet; a content security policy on the frontend).

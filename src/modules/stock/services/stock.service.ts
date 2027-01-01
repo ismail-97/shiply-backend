@@ -93,7 +93,10 @@ export class StockService {
 
   /** What is here right now, whatever the list is filtered by. */
   weight(actor: Principal): Promise<StockWeight> {
-    return this.run(actor, (tx) => this.ledger.weight(actor.tenantId, tx));
+    return this.run(actor, async (tx) => {
+      const { weightKg, unweighedPieces } = await this.ledger.totals(actor.tenantId, tx);
+      return { weightKg, unweighedPieces };
+    });
   }
 
   async create(actor: Principal, dto: CreateStockDto, meta: ClientMeta): Promise<StockView> {
