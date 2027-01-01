@@ -280,9 +280,11 @@ describe('shipment assignees (e2e)', () => {
     await http().delete(`/attachments/${fileId}`).set(as(editor.token)).expect(404);
     expect((await get(editor.token, '/shipments')).meta.total).toBe(0);
     expect(await get(editor.token, unread)).toEqual({});
+    // Past the draft, so that it counts as unpaid too.
+    await patch(c.token, `${base}/status`, { status: 'prepared' });
     const board = '/dashboard?today=2030-03-10';
     const hidden = await get(editor.token, board);
-    expect(hidden.byStatus.drafted).toBe(0);
+    expect(hidden.byStatus.prepared).toBe(0);
     expect(hidden.payments.unpaid).toBe(0);
     expect(hidden.soon[0]).toMatchObject({ shipments: 0, loadKg: 5 });
 
@@ -293,7 +295,7 @@ describe('shipment assignees (e2e)', () => {
     expect((await get(editor.token, '/shipments')).meta.total).toBe(1);
     expect(await get(editor.token, unread)).toEqual({ [c.shipment.id]: 1 });
     const shown = await get(editor.token, board);
-    expect(shown.byStatus.drafted).toBe(1);
+    expect(shown.byStatus.prepared).toBe(1);
     expect(shown.payments.unpaid).toBe(1);
     expect(shown.soon[0].shipments).toBe(1);
 
