@@ -53,6 +53,12 @@ export class StockController {
   }
 
   @Can(AccessPolicy, 'viewMoney')
+  @Get('stock/weight')
+  weight(@CurrentUser() user: Principal) {
+    return this.service.weight(user);
+  }
+
+  @Can(AccessPolicy, 'viewMoney')
   @Post('stock')
   create(
     @CurrentUser() user: Principal,

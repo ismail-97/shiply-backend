@@ -33,6 +33,12 @@ export interface LotFigures {
   left: number;
 }
 
+export interface StockWeight {
+  weightKg: number;
+  /** Pieces that are here but have no weight entered, so `weightKg` leaves them out. */
+  unweighedPieces: number;
+}
+
 /** The ticket goods came with. */
 export interface StockSource {
   id: string;
@@ -79,6 +85,22 @@ export class StockLedgerService {
         return [r.id, { lost, sold, left: exact(Number(r.quantity) - lost - sold) }];
       }),
     );
+  }
+
+  /** Of all that arrived and is left. Pieces weigh their share of what the whole lot weighed. */
+  async weight(tenantId: string, tx: Transaction): Promise<StockWeight> {
+    const [row] = await this.sequelize.query<Record<'weight' | 'unweighed', string>>(
+      `SELECT coalesce(sum(CASE WHEN l.unit = 'kg' THEN l.rest
+                                ELSE l.rest * l.weight_kg / l.quantity END), 0) AS weight,
+              coalesce(sum(l.rest) FILTER (WHERE l.unit <> 'kg' AND l.weight_kg IS NULL), 0) AS unweighed
+         FROM (SELECT s.unit, s.quantity, s.weight_kg,
+                      s.quantity - ${lostOf('s.id')} - ${soldOf('s.id')} AS rest
+                 FROM stock_lots s
+                WHERE s.tenant_id = :tenantId AND s.archived_at IS NULL
+                  AND s.arrived_at IS NOT NULL) l`,
+      { replacements: { tenantId }, type: QueryTypes.SELECT, transaction: tx },
+    );
+    return { weightKg: exact(Number(row.weight)), unweighedPieces: Number(row.unweighed) };
   }
 
   /** By leg id. */

@@ -214,6 +214,34 @@ describe('stock (e2e)', () => {
     expect((await get(c.token, `/stock?productId=${c.perfume.id}`)).items[0].unit).toBe('unit');
   });
 
+  it('weighs what is here right now', async () => {
+    const c = await company();
+    const weight = () => get(c.token, '/stock/weight');
+    expect(await weight()).toEqual({ weightKg: 0, unweighedPieces: 0 });
+    const coming = await post(c.token, '/stock', tenKg(c, c.legId));
+    expect(await weight()).toEqual({ weightKg: 0, unweighedPieces: 0 });
+    await post(c.token, `/stock/${coming.id}/arrive`, { quantity: 9.5 }, 200);
+    expect((await weight()).weightKg).toBe(9.5);
+
+    // Three pieces of 0.2 kg, one of them lost, and two nobody weighed.
+    const pieces = { ...tenKg(c, null), productId: c.perfume.id };
+    const weighed = await post(c.token, '/stock', { ...pieces, quantity: 3, weightKg: 0.6 });
+    await post(c.token, `/stock/${weighed.id}/losses`, { quantity: 1, reason: 'damaged' });
+    const unknown = await post(c.token, '/stock', { ...pieces, quantity: 2 });
+    expect(await weight()).toEqual({ weightKg: 9.9, unweighedPieces: 2 });
+    await post(c.token, `/stock/${unknown.id}/archive`, {}, 204);
+
+    // An order takes its goods at once.
+    await post(c.token, '/orders', {
+      customerId: c.customer.id,
+      currency: 'EGP',
+      lines: [{ stockLotId: coming.id, quantity: 4, price: 20_000 }],
+    });
+    expect(await weight()).toEqual({ weightKg: 5.9, unweighedPieces: 0 });
+    expect((await get((await company()).token, '/stock/weight')).weightKg).toBe(0);
+    await get(await invite(c.token), '/stock/weight', 403);
+  });
+
   it('corrects and removes stock', async () => {
     const c = await company();
     const lot = await post(c.token, '/stock', tenKg(c, null));

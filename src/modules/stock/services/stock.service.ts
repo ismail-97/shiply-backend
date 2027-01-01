@@ -18,6 +18,7 @@ import {
   LEFT,
   StockLedgerService,
   type LotFigures,
+  type StockWeight,
 } from '../../../common/stock/stock-ledger.service.js';
 import { LegGuardService } from '../../../common/travel/leg-guard.service.js';
 import {
@@ -88,6 +89,11 @@ export class StockService {
       });
       return { items: await this.toViews(page.items, tx), meta: page.meta };
     });
+  }
+
+  /** What is here right now, whatever the list is filtered by. */
+  weight(actor: Principal): Promise<StockWeight> {
+    return this.run(actor, (tx) => this.ledger.weight(actor.tenantId, tx));
   }
 
   async create(actor: Principal, dto: CreateStockDto, meta: ClientMeta): Promise<StockView> {
