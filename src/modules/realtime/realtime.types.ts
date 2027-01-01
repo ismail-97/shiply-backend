@@ -17,6 +17,6 @@ export type RealtimeMessage =
       name: string;
       data: unknown;
     }
-  /** Puts everyone who can no longer open a shipment out of its chat. */
-  | { kind: 'restrict'; tenantId: string; chat: ChatRef; assigneeIds: string[] }
+  /** Puts everyone who can no longer open these shipments out of their chats. */
+  | { kind: 'restrict'; tenantId: string; chats: ChatRef[]; assigneeIds: string[] }
   | { kind: 'revoke'; sessionId?: string; userId?: string; tenantId?: string };

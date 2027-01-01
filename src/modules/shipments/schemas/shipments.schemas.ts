@@ -127,6 +127,25 @@ export const updateShipmentSchema = z
 
 export const changeStatusSchema = z.object({ status: z.enum(SHIPMENT_STATUSES) });
 
+/** The same change for many shipments. What is left out stays as it is. */
+export const bulkUpdateSchema = z
+  .object({
+    ids: z
+      .array(z.uuid().toLowerCase())
+      .min(1)
+      .max(100)
+      .transform((ids) => [...new Set(ids)]),
+    status: z.enum(SHIPMENT_STATUSES).optional(),
+    assignees: z
+      .discriminatedUnion('mode', [
+        z.object({ mode: z.literal('add'), userIds: assigneeIds.refine((ids) => ids.length > 0) }),
+        /** With nobody, it clears them. */
+        z.object({ mode: z.literal('replace'), userIds: assigneeIds }),
+      ])
+      .optional(),
+  })
+  .refine((v) => v.status || v.assignees, 'Nothing to change');
+
 export type ListShipmentsQuery = z.infer<typeof listShipmentsQuerySchema>;
 export type FilterLabelsQuery = z.infer<typeof filterLabelsQuerySchema>;
 export type AssigneeOptionsQuery = z.infer<typeof assigneeOptionsQuerySchema>;
@@ -134,6 +153,7 @@ export type LegOptionsQuery = z.infer<typeof legOptionsQuerySchema>;
 export type CreateShipmentDto = z.infer<typeof createShipmentSchema>;
 export type UpdateShipmentDto = z.infer<typeof updateShipmentSchema>;
 export type ChangeStatusDto = z.infer<typeof changeStatusSchema>;
+export type BulkUpdateDto = z.infer<typeof bulkUpdateSchema>;
 export type ItemInput = z.infer<typeof itemSchema>;
 export type GoodsInput = z.infer<typeof goodsLineSchema>;
 export type GoodsCostInput = z.infer<typeof goodsCostSchema>;

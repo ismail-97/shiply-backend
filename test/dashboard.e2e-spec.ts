@@ -57,13 +57,13 @@ describe('dashboard (e2e)', () => {
   async function company() {
     const token = await signUp();
     const airline = await post(token, '/airlines', { name: 'Turkish' });
-    const flightOn = (day: string, number: string) =>
+    const flightOn = (day: string, number: string, [from, to] = ['TR', 'EG']) =>
       post(token, '/flights', {
         airlineId: airline.id,
         flightNumber: number,
-        originCountry: 'TR',
+        originCountry: from,
         originCity: 'Istanbul',
-        destinationCountry: 'EG',
+        destinationCountry: to,
         destinationCity: 'Cairo',
         departsAt: `2030-03-${day}T14:30`,
         arrivesAt: `2030-03-${day}T15:45`,
@@ -137,7 +137,7 @@ describe('dashboard (e2e)', () => {
     });
   });
 
-  it('lists at most ten flights on each side of today', async () => {
+  it('lists at most ten flights each way on each side of today', async () => {
     const c = await company();
     for (let day = 12; day <= 22; day++) await c.flightOn(String(day), `TK2${day}`);
     // Fifteen flights between the 8th and the 22nd of March 2030.
@@ -149,6 +149,17 @@ describe('dashboard (e2e)', () => {
     expect(after.soon).toEqual([]);
     expect(after.recent).toHaveLength(10);
     expect(after.recent[0].flightNumber).toBe('TK222'); // newest first
+
+    // The way back has its own ten, however many leave before it.
+    await c.flightOn('25', 'TK325', ['EG', 'TR']);
+    const both = (await dashboard(c.token, '2030-03-01')).soon;
+    expect(both).toHaveLength(11);
+    expect(both[10]).toMatchObject({
+      flightNumber: 'TK325',
+      originCountry: 'EG',
+      destinationCountry: 'TR',
+    });
+    expect((await dashboard(c.token, '2030-04-01')).recent[0].flightNumber).toBe('TK325');
   });
 
   it('reports load, capacity and shipments for a flight', async () => {

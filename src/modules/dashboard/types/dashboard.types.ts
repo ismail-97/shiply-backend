@@ -5,7 +5,9 @@ export interface DashboardFlight {
   id: string;
   flightNumber: string;
   airlineName: string;
+  originCountry: string;
   originCity: string;
+  destinationCountry: string;
   destinationCity: string;
   /** Airport wall-clock time, `YYYY-MM-DDTHH:mm`. */
   departsAt: string;

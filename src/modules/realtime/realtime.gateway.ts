@@ -144,12 +144,15 @@ export class RealtimeGateway implements OnGatewayInit, OnGatewayConnection, OnAp
       return;
     }
     if (message.kind === 'restrict') {
-      const { tenantId, chat, assigneeIds } = message;
-      const room = roomOf.chat(tenantId, chat);
-      this.server.local
-        .in(room)
-        .except([roomOf.overseers(tenantId), ...assigneeIds.map((id) => roomOf.user(tenantId, id))])
-        .socketsLeave(room);
+      const { tenantId, chats, assigneeIds } = message;
+      const allowed = [
+        roomOf.overseers(tenantId),
+        ...assigneeIds.map((id) => roomOf.user(tenantId, id)),
+      ];
+      for (const chat of chats) {
+        const room = roomOf.chat(tenantId, chat);
+        this.server.local.in(room).except(allowed).socketsLeave(room);
+      }
       return;
     }
     const { sessionId, userId, tenantId } = message;

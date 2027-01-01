@@ -12,6 +12,11 @@ import { StorageService } from '../../storage/storage.service.js';
 import type { AssigneeOptionsQuery } from '../schemas/shipments.schemas.js';
 import type { AssigneeView, ShipmentAssigneeView } from '../types/shipments.types.js';
 
+interface AssigneeChange {
+  mode: 'add' | 'replace';
+  userIds: readonly string[];
+}
+
 /** Who works on each shipment, which also decides which editors can open it. */
 @Injectable()
 export class ShipmentAssigneesService {
@@ -74,40 +79,66 @@ export class ShipmentAssigneesService {
     userIds: readonly string[],
     tx: Transaction,
   ): Promise<void> {
-    const { id: shipmentId, tenantId } = row;
-    const current = (await this.assignees.findAll({ where: { shipmentId }, transaction: tx })).map(
-      (a) => a.userId,
-    );
-    const added = userIds.filter((id) => !current.includes(id));
-    const removed = current.filter((id) => !userIds.includes(id));
-    if (!added.length && !removed.length) return;
+    await this.change(actor, [row.id], { mode: 'replace', userIds }, tx);
+  }
 
+  /** The same change on every shipment, in as many queries as for one. Returns those it changed. */
+  async change(
+    actor: Principal,
+    shipmentIds: string[],
+    { mode, userIds }: AssigneeChange,
+    tx: Transaction,
+  ): Promise<string[]> {
+    const { tenantId } = actor;
+    const rows = await this.assignees.findAll({
+      where: { shipmentId: shipmentIds },
+      attributes: ['shipmentId', 'userId'],
+      transaction: tx,
+    });
+    const current = new Map<string, string[]>(shipmentIds.map((id) => [id, []]));
+    for (const r of rows) current.get(r.shipmentId)!.push(r.userId);
+
+    const changes = [...current]
+      .map(([shipmentId, had]) => ({
+        shipmentId,
+        added: userIds.filter((id) => !had.includes(id)),
+        removed: mode === 'replace' ? had.filter((id) => !userIds.includes(id)) : [],
+      }))
+      .filter((c) => c.added.length || c.removed.length);
+    if (!changes.length) return [];
+
+    const added = changes.flatMap((c) =>
+      c.added.map((userId) => ({ tenantId, shipmentId: c.shipmentId, userId })),
+    );
     if (added.length) {
       // Someone suspended stays on their shipments but cannot be newly picked.
+      const people = [...new Set(added.map((x) => x.userId))];
       const found = await this.memberships.count({
-        where: { [Op.and]: [this.staff(tenantId), { userId: added }] },
+        where: { [Op.and]: [this.staff(tenantId), { userId: people }] },
         transaction: tx,
       });
-      if (found !== added.length) throw new ApiError(HttpStatus.NOT_FOUND, 'ASSIGNEE_NOT_FOUND');
-      await this.assignees.bulkCreate(
-        added.map((userId) => ({ tenantId, shipmentId, userId })),
-        { transaction: tx, ignoreDuplicates: true },
-      );
+      if (found !== people.length) throw new ApiError(HttpStatus.NOT_FOUND, 'ASSIGNEE_NOT_FOUND');
+      await this.assignees.bulkCreate(added, { transaction: tx, ignoreDuplicates: true });
     }
-    if (removed.length)
-      await this.assignees.destroy({ where: { shipmentId, userId: removed }, transaction: tx });
+    const losing = changes.filter((c) => c.removed.length).map((c) => c.shipmentId);
+    if (losing.length)
+      await this.assignees.destroy({
+        where: { shipmentId: losing, userId: { [Op.notIn]: [...userIds] } },
+        transaction: tx,
+      });
 
-    await this.audit.record(
-      {
+    await this.audit.recordAll(
+      changes.map((c) => ({
         action: 'shipment.assignees_changed',
         tenantId,
         actorUserId: actor.userId,
         targetType: 'shipment',
-        targetId: shipmentId,
-        metadata: { added, removed },
-      },
+        targetId: c.shipmentId,
+        metadata: { added: c.added, removed: c.removed },
+      })),
       tx,
     );
+    return changes.map((c) => c.shipmentId);
   }
 
   private staff(tenantId: string): WhereOptions {

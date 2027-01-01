@@ -29,7 +29,7 @@ import type {
   ToCollect,
 } from '../types/dashboard.types.js';
 
-/** Each half of the dashboard grows to this many flights. */
+/** Each half of the dashboard grows to this many flights in each direction. */
 const MAX_UPCOMING = 10;
 const RECENT = 10;
 
@@ -96,7 +96,9 @@ export class DashboardService {
         id: f.id,
         flightNumber: f.flightNumber,
         airlineName: f.airline.name,
+        originCountry: f.originCountry,
         originCity: f.originCity,
+        destinationCountry: f.destinationCountry,
         destinationCity: f.destinationCity,
         departsAt: f.departsAt,
         travelers: f.travelers,

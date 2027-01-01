@@ -1,6 +1,12 @@
 import { HttpStatus, Injectable } from '@nestjs/common';
 import { InjectModel } from '@nestjs/sequelize';
-import { ForeignKeyConstraintError, Op, type Transaction, type WhereOptions } from 'sequelize';
+import {
+  ForeignKeyConstraintError,
+  Op,
+  literal,
+  type Transaction,
+  type WhereOptions,
+} from 'sequelize';
 import { AuditService } from '../../audit/audit.service.js';
 import type { Principal } from '../../auth/auth.types.js';
 import { ApiError } from '../../../common/api-error.js';
@@ -100,7 +106,8 @@ export class FlightsService extends ArchivableCrudService<
 
   /**
    * Live flights for the dashboard, inside the caller's transaction: from `day` on (soonest first), or
-   * before it (latest first). `day` is midnight of an airport wall-clock date.
+   * before it (latest first). `day` is midnight of an airport wall-clock date. At most `limit` for
+   * each pair of countries, so a busy direction cannot push the other one out.
    */
   async fromDay(
     tx: Transaction,
@@ -108,13 +115,22 @@ export class FlightsService extends ArchivableCrudService<
     side: 'from' | 'before',
     limit: number,
   ): Promise<FlightView[]> {
+    const [compare, order] = side === 'from' ? ['>=', 'ASC'] : ['<', 'DESC'];
+    // Row-level security keeps it to the caller's company.
+    const nearest = `(SELECT id FROM (
+        SELECT id, row_number() OVER (
+                 PARTITION BY origin_country, destination_country
+                 ORDER BY departs_at_local ${order}, id) AS place
+          FROM flights
+         WHERE archived_at IS NULL
+           AND departs_at_local ${compare} ${this.model.sequelize!.escape(day.toISOString())}
+      ) ranked WHERE place <= ${Number(limit)})`;
     const rows = await this.model.findAll({
-      where: {
-        archivedAt: null,
-        departsAt: side === 'from' ? { [Op.gte]: day } : { [Op.lt]: day },
-      },
-      order: [['departsAt', side === 'from' ? 'ASC' : 'DESC']],
-      limit,
+      where: { id: { [Op.in]: literal(nearest) } },
+      order: [
+        ['departsAt', order],
+        ['id', 'ASC'],
+      ],
       transaction: tx,
     });
     return this.toViews(rows, tx);

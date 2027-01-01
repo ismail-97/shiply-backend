@@ -28,6 +28,7 @@ import {
 import { UserNamesService } from '../../common/users/user-names.service.js';
 import { ShipmentsController } from './controllers/shipments.controller.js';
 import { ShipmentAssigneesService } from './services/shipment-assignees.service.js';
+import { ShipmentBulkService } from './services/shipment-bulk.service.js';
 import { ShipmentFilterLabelsService } from './services/shipment-filter-labels.service.js';
 import { ShipmentGoodsService } from './services/shipment-goods.service.js';
 import { ShipmentLegsService } from './services/shipment-legs.service.js';
@@ -62,6 +63,7 @@ import { ShipmentsService } from './services/shipments.service.js';
   providers: [
     ShipmentsService,
     ShipmentAssigneesService,
+    ShipmentBulkService,
     ShipmentFilterLabelsService,
     ShipmentGoodsService,
     ShipmentLegsService,

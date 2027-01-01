@@ -61,9 +61,9 @@ export class RealtimeBus implements OnModuleInit, OnApplicationShutdown {
     return this.publish({ kind: 'event', tenantId, assigneeIds, name, data });
   }
 
-  /** After a shipment's assignees change. */
-  restrictChat(tenantId: string, chat: ChatRef, assigneeIds: string[]): Promise<void> {
-    return this.publish({ kind: 'restrict', tenantId, chat, assigneeIds });
+  /** After the assignees of one or more shipments change to the same people. */
+  restrictChats(tenantId: string, chats: ChatRef[], assigneeIds: string[]): Promise<void> {
+    return this.publish({ kind: 'restrict', tenantId, chats, assigneeIds });
   }
 
   revoke(who: { sessionId?: string; userId?: string; tenantId?: string }): Promise<void> {

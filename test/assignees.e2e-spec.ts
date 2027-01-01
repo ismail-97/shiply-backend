@@ -351,6 +351,125 @@ describe('shipment assignees (e2e)', () => {
     expect(new Set(seen.off)).toEqual(new Set(['shipment:changed']));
   });
 
+  it('changes status and assignees of many at once, with one event and a fixed number of queries', async () => {
+    const c = await company();
+    const [zoe, adam] = [await join(c, 'editor', 'Zoe'), await join(c, 'editor', 'Adam')];
+    const more = async () =>
+      (
+        await post(c.token, '/shipments', {
+          customerId: (await post(c.token, '/customers', { name: `Omar ${uniq()}` })).id,
+          ticketLegId: c.legId,
+        })
+      ).id as string;
+    const all = [c.shipment.id as string];
+    for (let i = 0; i < 5; i++) all.push(await more());
+    const names = async () =>
+      (await get(c.token, '/shipments')).items.map((s: { assignees: { name: string }[] }) =>
+        s.assignees.map((a) => a.name).join(),
+      );
+    const bulk = (body: object, status = 200, token = c.token) =>
+      patch(token, '/shipments/bulk', body, status);
+
+    await assign(c, zoe.id);
+    await patch(c.token, `/shipments/${all[1]}/status`, { status: 'prepared' });
+    const socket = await connect(c.token);
+    const events: [string, { shipmentIds?: string[] }][] = [];
+    socket.onAny((name: string, data) => events.push([name, data]));
+
+    // Queries for two shipments and for the rest: as many.
+    const { Sequelize: Db } = await import('sequelize-typescript');
+    const ran = vi.spyOn(app.get(Db), 'query');
+    const add = { mode: 'add', userIds: [adam.id] };
+    expect(await bulk({ ids: all.slice(2, 4), status: 'prepared', assignees: add })).toEqual({
+      updated: 2,
+    });
+    const forTwo = ran.mock.calls.length;
+    ran.mockClear();
+    expect(await bulk({ ids: [...all, all[0]], status: 'on_way', assignees: add })).toEqual({
+      updated: 6,
+    });
+    expect(ran.mock.calls.length).toBe(forTwo);
+    ran.mockRestore();
+    expect((await names()).sort()).toEqual(['Adam', 'Adam', 'Adam', 'Adam', 'Adam', 'Adam,Zoe']);
+    await vi.waitFor(() => expect(events).toHaveLength(2));
+    expect(events[1][0]).toBe('shipments:changed');
+    expect(new Set(events[1][1].shipmentIds)).toEqual(new Set(all));
+
+    // Each keeps its own history, from the status it had.
+    const history = (await get(c.token, `/shipments/${all[1]}`)).history;
+    expect(history.map((h: { from: string; to: string }) => [h.from, h.to])).toEqual([
+      [null, 'drafted'],
+      ['drafted', 'prepared'],
+      ['prepared', 'on_way'],
+    ]);
+    const audited = await owner.query<{ action: string; n: number }>(
+      `SELECT action, count(*)::int AS n FROM audit_logs
+        WHERE target_id IN (:all) AND action <> 'shipment.created' GROUP BY action ORDER BY action`,
+      { replacements: { all }, type: QueryTypes.SELECT },
+    );
+    expect(audited.find((a) => a.action === 'shipment.status_changed')!.n).toBe(9);
+
+    // Nothing left to change: nobody is told.
+    expect(await bulk({ ids: all, status: 'on_way' })).toEqual({ updated: 0 });
+    const only = { mode: 'replace', userIds: [zoe.id] };
+    expect(await bulk({ ids: all, assignees: only })).toEqual({ updated: 6 });
+    expect(new Set(await names())).toEqual(new Set(['Zoe']));
+    await vi.waitFor(() => expect(events).toHaveLength(3));
+
+    // All or none: one shipment out of reach, or one person who cannot be picked, stops it.
+    await assign(c);
+    await bulk({ ids: all, status: 'arrived' }, 404, zoe.token);
+    await bulk({ ids: all, status: 'arrived' }, 404, adam.token);
+    const stranger = { mode: 'add', userIds: [randomUUID()] };
+    expect((await bulk({ ids: all, status: 'arrived', assignees: stranger }, 404)).code).toBe(
+      'ASSIGNEE_NOT_FOUND',
+    );
+    const list = (await get(c.token, '/shipments')).items as { status: string }[];
+    expect(new Set(list.map((s) => s.status))).toEqual(new Set(['on_way']));
+    expect(await bulk({ ids: all.slice(1), status: 'arrived' }, 200, zoe.token)).toEqual({
+      updated: 5,
+    });
+    const other = await company();
+    await bulk({ ids: all, status: 'drafted' }, 404, other.token);
+
+    const nobody = { mode: 'replace', userIds: [] };
+    expect(await bulk({ ids: all, assignees: nobody })).toEqual({ updated: 5 });
+    expect(new Set(await names())).toEqual(new Set(['']));
+
+    await bulk({ ids: all }, 400);
+    await bulk({ ids: [], status: 'on_way' }, 400);
+    await bulk({ ids: all, assignees: { mode: 'add', userIds: [] } }, 400);
+    await bulk({ ids: Array.from({ length: 101 }, () => randomUUID()), status: 'on_way' }, 400);
+    await http().patch('/shipments/bulk').send({ ids: all, status: 'on_way' }).expect(401);
+  });
+
+  it('puts people out of the chats they lose in a bulk change', async () => {
+    const c = await company();
+    const editor = await join(c, 'editor');
+    await assign(c, editor.id);
+    const [boss, socket] = await Promise.all([c.token, editor.token].map(connect));
+    const seen: string[] = [];
+    socket.onAny((e: string) => seen.push(e));
+    const ref = { targetType: 'shipment', targetId: c.shipment.id };
+    for (const s of [boss, socket]) s.emit('chat:join', ref);
+    await vi.waitFor(
+      () => {
+        boss.emit('chat:typing', ref);
+        expect(seen).toContain('typing');
+      },
+      { timeout: 5000, interval: 100 },
+    );
+    const assignees = { mode: 'replace', userIds: [] };
+    await patch(c.token, '/shipments/bulk', { ids: [c.shipment.id], assignees });
+    await vi.waitFor(() => expect(seen).toContain('shipments:changed'));
+    seen.length = 0;
+    boss.emit('chat:typing', ref);
+    await post(c.token, `/shipments/${c.shipment.id}/messages`, { body: 'Secret' });
+    await patch(c.token, `/shipments/${c.shipment.id}/status`, { status: 'prepared' });
+    await vi.waitFor(() => expect(seen).toContain('shipment:changed'));
+    expect(seen).toEqual(['shipment:changed']);
+  });
+
   it('takes a removed member off their shipments, and keeps companies apart', async () => {
     const c = await company();
     const other = await company();

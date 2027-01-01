@@ -19,6 +19,7 @@ import { idParamSchema } from '../../../common/master-data/schemas/master.schema
 import { AccessPolicy } from '../../../common/permissions/policies/access.policy.js';
 import {
   assigneeOptionsQuerySchema,
+  bulkUpdateSchema,
   changeStatusSchema,
   createShipmentSchema,
   filterLabelsQuerySchema,
@@ -28,6 +29,7 @@ import {
   setGoodsCostSchema,
   updateShipmentSchema,
   type AssigneeOptionsQuery,
+  type BulkUpdateDto,
   type ChangeStatusDto,
   type CreateShipmentDto,
   type FilterLabelsQuery,
@@ -38,6 +40,7 @@ import {
   type UpdateShipmentDto,
 } from '../schemas/shipments.schemas.js';
 import { ShipmentAssigneesService } from '../services/shipment-assignees.service.js';
+import { ShipmentBulkService } from '../services/shipment-bulk.service.js';
 import { ShipmentFilterLabelsService } from '../services/shipment-filter-labels.service.js';
 import { ShipmentGoodsService } from '../services/shipment-goods.service.js';
 import { ShipmentLegsService } from '../services/shipment-legs.service.js';
@@ -51,6 +54,7 @@ export class ShipmentsController {
     private readonly assignees: ShipmentAssigneesService,
     private readonly goods: ShipmentGoodsService,
     private readonly filterLabels: ShipmentFilterLabelsService,
+    private readonly bulk: ShipmentBulkService,
   ) {}
 
   @Can(AccessPolicy, 'operate')
@@ -131,6 +135,17 @@ export class ShipmentsController {
     @Req() req: Request,
   ) {
     return this.service.create(user, dto, clientMeta(req));
+  }
+
+  /** Declared before `:id`, which would otherwise swallow the path. */
+  @Can(AccessPolicy, 'operate')
+  @Patch('bulk')
+  bulkUpdate(
+    @CurrentUser() user: Principal,
+    @Body({ schema: bulkUpdateSchema }) dto: BulkUpdateDto,
+    @Req() req: Request,
+  ) {
+    return this.bulk.update(user, dto, clientMeta(req));
   }
 
   @Can(AccessPolicy, 'operate')

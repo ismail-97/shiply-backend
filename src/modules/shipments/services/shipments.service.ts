@@ -126,9 +126,9 @@ export class ShipmentsService extends ArchivableCrudService<
   ): Promise<ShipmentView> {
     const view = await super.update(actor, id, dto, meta);
     if (dto.assigneeIds)
-      await this.bus.restrictChat(
+      await this.bus.restrictChats(
         actor.tenantId,
-        { targetType: 'shipment', targetId: id },
+        [{ targetType: 'shipment', targetId: id }],
         view.assignees.map((a) => a.id),
       );
     return this.announce(actor, view);
