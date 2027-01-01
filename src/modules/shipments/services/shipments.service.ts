@@ -13,6 +13,7 @@ import { AuditService } from '../../audit/audit.service.js';
 import type { Principal } from '../../auth/auth.types.js';
 import { ApiError } from '../../../common/api-error.js';
 import type { ClientMeta } from '../../../common/client-meta.js';
+import { notesAuthor } from '../../../common/notes/notes-author.js';
 import { paginate, type Paginated } from '../../../common/pagination/index.js';
 import {
   ArchivableCrudService,
@@ -24,6 +25,7 @@ import { visibleShipments } from '../../../common/permissions/utils/visible-ship
 import { QuoteService } from '../../../common/pricing/quote.service.js';
 import { sumKg } from '../../../common/travel/capacity.js';
 import { LegLimitService } from '../../../common/travel/leg-limit.service.js';
+import { UserNamesService } from '../../../common/users/user-names.service.js';
 import {
   Category,
   Customer,
@@ -84,6 +86,7 @@ export class ShipmentsService extends ArchivableCrudService<
     private readonly legLimit: LegLimitService,
     private readonly quotes: QuoteService,
     private readonly bus: RealtimeBus,
+    private readonly userNames: UserNamesService,
     @InjectModel(Shipment) model: typeof Shipment,
     @InjectModel(ShipmentItem) private readonly items: typeof ShipmentItem,
     @InjectModel(ShipmentStatusHistory) private readonly history: typeof ShipmentStatusHistory,
@@ -253,6 +256,7 @@ export class ShipmentsService extends ArchivableCrudService<
       await this.assertUnlocked(actor, row.id, tx);
 
     const extra: Record<string, unknown> = {
+      ...notesAuthor(actor.userId, row?.notes, dto.notes),
       ...(await this.addressCopy(customerId, dto.addressId, newCustomer, tx)),
       ...(await this.phoneCopy(customerId, dto.phoneId, newCustomer, tx)),
     };
@@ -317,7 +321,7 @@ export class ShipmentsService extends ArchivableCrudService<
 
   protected async toViews(rows: Shipment[], tx: Transaction): Promise<ShipmentView[]> {
     if (rows.length === 0) return [];
-    const [customers, items, legs, prices, assignees, goods] = await Promise.all([
+    const [customers, items, legs, prices, assignees, goods, writers] = await Promise.all([
       this.customers.findAll({
         where: { id: rows.map((r) => r.customerId) },
         attributes: ['id', 'name'],
@@ -340,6 +344,10 @@ export class ShipmentsService extends ArchivableCrudService<
       ),
       this.goods.ofShipments(
         rows.map((r) => r.id),
+        tx,
+      ),
+      this.userNames.of(
+        rows.map((r) => r.notesBy),
         tx,
       ),
     ]);
@@ -366,6 +374,7 @@ export class ShipmentsService extends ArchivableCrudService<
           phone: r.deliveryPhone,
         },
         notes: r.notes,
+        notesBy: writers.get(r.notesBy ?? '') ?? null,
         items: own.map((i) => ({
           id: i.id,
           categoryId: i.categoryId,

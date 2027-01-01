@@ -22,7 +22,7 @@ export interface ReplyView {
   thumbnail: string | null;
 }
 
-export type MessageView = ChatRef & {
+export interface MessageView extends ChatRef {
   id: string;
   body: string;
   files: ChatFileView[];
@@ -33,7 +33,7 @@ export type MessageView = ChatRef & {
   author: { id: string; name: string };
   replyTo: ReplyView | null;
   createdAt: Date;
-};
+}
 
 export interface ReadView {
   userId: string;

@@ -742,6 +742,118 @@ describe('attachments, chat and realtime (e2e)', () => {
       await post(other.token, path, { body: 'hi' }, 404);
     });
 
+    describe('notes', () => {
+      type Note = { id: string; body: string; author: { name: string } };
+      const bodies = async (token: string, path: string) =>
+        ((await get(token, path)).items as Note[]).map((m) => m.body);
+
+      it('keep who wrote them, on shipments and tickets', async () => {
+        const c = await company();
+        const editor = await editorOf(c);
+        for (const base of [`/shipments/${c.shipment.id}`, `/tickets/${c.ticket.id}`]) {
+          const mine = await post(c.token, `${base}/notes`, { body: ' Call first ' });
+          expect(mine).toMatchObject({
+            body: 'Call first',
+            author: { name: 'Owner' },
+            movedBy: null,
+            removable: true,
+          });
+          const theirs = await post(editor, `${base}/notes`, { body: 'Fragile' });
+          expect((await get(editor, `${base}/notes`)).items).toMatchObject([
+            { body: 'Fragile', author: { name: 'Invited' }, removable: true },
+            { body: 'Call first', author: { name: 'Owner' }, removable: false },
+          ]);
+          // They are not part of the conversation, and it has nothing to take back.
+          expect(await bodies(c.token, `${base}/messages`)).toEqual([]);
+          const back = await post(c.token, `${base}/notes/${mine.id}/to-chat`, {}, 409);
+          expect(back.code).toBe('NOTE_NOT_FROM_CHAT');
+          await post(c.token, `${base}/notes`, { body: '  ' }, 400);
+
+          const refused = await post(editor, `${base}/notes/${mine.id}/archive`, {}, 403);
+          expect(refused.code).toBe('NOTE_NOT_YOURS');
+          await post(c.token, `${base}/notes/${theirs.id}/archive`, {}, 204);
+          await post(c.token, `${base}/notes/${theirs.id}/archive`, {}, 404);
+          expect(await bodies(c.token, `${base}/notes`)).toEqual(['Call first']);
+        }
+      });
+
+      it('take a message out of the chat and give it back, as it was written', async () => {
+        const c = await company();
+        const editor = await editorOf(c);
+        const base = `/shipments/${c.shipment.id}`;
+        const unread = `/unread-messages?targetType=shipment&ids=${c.shipment.id}`;
+        const { id: fileId } = await post(editor, `${base}/messages/files`, {
+          fileName: 'door.png',
+          contentType: 'image/png',
+          size: 10,
+        });
+        storage.put(10);
+        const sent = await post(editor, `${base}/messages`, { body: 'Code 42', fileIds: [fileId] });
+        const answer = { body: 'Thanks', replyToId: sent.id };
+        await post(editor, `${base}/messages`, answer);
+        expect(await get(c.token, unread)).toEqual({ [c.shipment.id]: 2 });
+
+        const socket = await connect(c.token);
+        const event = next(socket, 'note:changed');
+        const move = { messageId: sent.id };
+        const note = await post(c.token, `${base}/notes/from-chat`, move);
+        expect(note).toMatchObject({
+          id: sent.id,
+          body: 'Code 42',
+          author: sent.author,
+          createdAt: sent.createdAt,
+          files: [{ id: fileId, fileName: 'door.png' }],
+          movedBy: 'Owner',
+        });
+        expect(await event).toEqual({
+          targetType: 'shipment',
+          targetId: c.shipment.id,
+          messageId: sent.id,
+          isNote: true,
+        });
+        expect((await get(c.token, `${base}/notes`)).items).toMatchObject([note]);
+        expect(await get(c.token, unread)).toEqual({ [c.shipment.id]: 1 });
+        // What answered it still shows what it answered; new answers are refused.
+        expect((await get(c.token, `${base}/messages`)).items).toMatchObject([
+          { body: 'Thanks', replyTo: { id: sent.id, body: 'Code 42' } },
+        ]);
+        await post(c.token, `${base}/messages`, answer, 404);
+        await post(c.token, `${base}/notes/from-chat`, move, 404);
+
+        await post(editor, `${base}/notes/${sent.id}/to-chat`, {}, 204);
+        expect(await bodies(c.token, `${base}/messages`)).toEqual(['Thanks', 'Code 42']);
+        expect(await bodies(c.token, `${base}/notes`)).toEqual([]);
+      });
+
+      it('are closed to customers, other companies and other records', async () => {
+        const c = await company();
+        const base = `/shipments/${c.shipment.id}`;
+        const sent = await post(c.token, `${base}/messages`, { body: 'Secret' });
+        const customer = await customerOf(c);
+        await get(customer, `${base}/notes`, 403);
+        await post(customer, `${base}/notes`, { body: 'x' }, 403);
+        const other = await company();
+        await get(other.token, `${base}/notes`, 404);
+        const move = { messageId: sent.id };
+        await post(other.token, `${base}/notes/from-chat`, move, 404);
+        await post(c.token, `/tickets/${c.ticket.id}/notes/from-chat`, move, 404);
+        await post(other.token, `/shipments/${other.shipment.id}/notes/from-chat`, move, 404);
+      });
+
+      it('typed in the forms have an author, who changes only with the text', async () => {
+        const c = await company();
+        const editor = await editorOf(c);
+        for (const path of [`/shipments/${c.shipment.id}`, `/tickets/${c.ticket.id}`]) {
+          expect(await get(c.token, path)).toMatchObject({ notes: null, notesBy: null });
+          await patch(editor, path, { notes: 'Ring twice' });
+          const same = await patch(c.token, path, { notes: 'Ring twice' });
+          expect(same).toMatchObject({ notes: 'Ring twice', notesBy: 'Invited' });
+          expect((await patch(c.token, path, { notes: 'Ring once' })).notesBy).toBe('Owner');
+          expect((await patch(c.token, path, { notes: null })).notesBy).toBeNull();
+        }
+      });
+    });
+
     it('is closed to customers and other companies', async () => {
       const c = await company();
       const path = `/shipments/${c.shipment.id}/messages`;

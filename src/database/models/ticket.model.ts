@@ -58,6 +58,10 @@ export class Ticket extends Model {
   @Column(DataType.TEXT)
   notes: string | null;
 
+  /** Null when unknown: text from before this was kept. */
+  @Column({ field: 'notes_by', type: DataType.UUID })
+  notesBy: string | null;
+
   @HasMany(() => TicketLeg)
   legs: TicketLeg[];
 

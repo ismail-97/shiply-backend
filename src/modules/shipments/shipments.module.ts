@@ -23,7 +23,9 @@ import {
   Ticket,
   TicketLeg,
   Traveler,
+  User,
 } from '../../database/models/index.js';
+import { UserNamesService } from '../../common/users/user-names.service.js';
 import { ShipmentsController } from './controllers/shipments.controller.js';
 import { ShipmentAssigneesService } from './services/shipment-assignees.service.js';
 import { ShipmentFilterLabelsService } from './services/shipment-filter-labels.service.js';
@@ -53,6 +55,7 @@ import { ShipmentsService } from './services/shipments.service.js';
       TicketLeg,
       Flight,
       Traveler,
+      User,
     ]),
   ],
   controllers: [ShipmentsController],
@@ -65,6 +68,7 @@ import { ShipmentsService } from './services/shipments.service.js';
     LegLoadService,
     LegGuardService,
     LegLimitService,
+    UserNamesService,
   ],
   exports: [ShipmentsService],
 })

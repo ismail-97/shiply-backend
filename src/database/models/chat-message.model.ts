@@ -3,7 +3,7 @@ import { Column, DataType, Model, PrimaryKey, Table } from 'sequelize-typescript
 export const CHAT_TARGETS = ['shipment', 'ticket'] as const;
 export type ChatTarget = (typeof CHAT_TARGETS)[number];
 
-/** RLS: tenant-scoped. Append-only. Belongs to exactly one shipment or ticket. */
+/** RLS: tenant-scoped. What was written never changes. In the chat or the notes of one record. Belongs to exactly one shipment or ticket. */
 @Table({ tableName: 'chat_messages', underscored: true, updatedAt: false })
 export class ChatMessage extends Model {
   @PrimaryKey
@@ -36,6 +36,21 @@ export class ChatMessage extends Model {
   /** The earlier message of the same chat this one answers. */
   @Column({ field: 'reply_to_id', type: DataType.UUID })
   replyToId: string | null;
+
+  /** Kept with the record's notes instead of in the conversation. */
+  @Column({ field: 'is_note', type: DataType.BOOLEAN, defaultValue: false })
+  isNote: boolean;
+
+  /** When and by whom a note was taken out of the chat; null for one written as a note. */
+  @Column({ field: 'moved_at', type: DataType.DATE })
+  movedAt: Date | null;
+
+  @Column({ field: 'moved_by', type: DataType.UUID })
+  movedBy: string | null;
+
+  /** Only notes can be removed. */
+  @Column({ field: 'archived_at', type: DataType.DATE })
+  archivedAt: Date | null;
 
   declare createdAt: Date;
 }

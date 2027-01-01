@@ -12,9 +12,11 @@ import {
   TicketLeg,
   TicketLegBaggage,
   Traveler,
+  User,
 } from '../../database/models/index.js';
 import { LegGuardService } from '../../common/travel/leg-guard.service.js';
 import { LegLoadService } from '../../common/travel/leg-load.service.js';
+import { UserNamesService } from '../../common/users/user-names.service.js';
 import { TicketsController } from './controllers/tickets.controller.js';
 import { TicketLegsService } from './services/ticket-legs.service.js';
 import { TicketsService } from './services/tickets.service.js';
@@ -33,9 +35,10 @@ import { TicketsService } from './services/tickets.service.js';
       StockLot,
       Tenant,
       ExchangeRate,
+      User,
     ]),
   ],
   controllers: [TicketsController],
-  providers: [TicketsService, TicketLegsService, LegLoadService, LegGuardService],
+  providers: [TicketsService, TicketLegsService, LegLoadService, LegGuardService, UserNamesService],
 })
 export class TicketsModule {}

@@ -10,12 +10,14 @@ import {
   type ArchivableListQuery,
   type CrudConfig,
 } from '../../../common/master-data/services/archivable-crud.service.js';
+import { notesAuthor } from '../../../common/notes/notes-author.js';
 import type { Paginated } from '../../../common/pagination/index.js';
 import { toBase } from '../../../common/money/to-base.js';
 import { omitMoney, omitMoneyFromList } from '../../../common/permissions/utils/omit-money.js';
 import { roleAllows } from '../../../common/permissions/utils/role-allows.js';
 import { capacityOf } from '../../../common/travel/capacity.js';
 import { formatLocalTime } from '../../../common/travel/local-time.js';
+import { UserNamesService } from '../../../common/users/user-names.service.js';
 import {
   Airline,
   BaggageType,
@@ -58,6 +60,7 @@ export class TicketsService extends ArchivableCrudService<
     db: TenantDb,
     audit: AuditService,
     private readonly legService: TicketLegsService,
+    private readonly userNames: UserNamesService,
     @InjectModel(Ticket) model: typeof Ticket,
     @InjectModel(TicketLeg) private readonly legs: typeof TicketLeg,
     @InjectModel(Traveler) private readonly travelers: typeof Traveler,
@@ -184,7 +187,8 @@ export class TicketsService extends ArchivableCrudService<
     dto: CreateTicketDto | UpdateTicketDto,
     tx: Transaction,
   ): Promise<Record<string, unknown>> {
-    if (MONEY_FIELDS.every((f) => dto[f] === undefined)) return {};
+    const author = notesAuthor(actor.userId, row?.notes, dto.notes);
+    if (MONEY_FIELDS.every((f) => dto[f] === undefined)) return author;
     const amount = dto.costAmount !== undefined ? dto.costAmount : (row?.costAmount ?? null);
     const currency =
       dto.costCurrency !== undefined ? dto.costCurrency : (row?.costCurrency ?? null);
@@ -192,6 +196,7 @@ export class TicketsService extends ArchivableCrudService<
       dto.paidShareAmount !== undefined ? dto.paidShareAmount : (row?.paidShareAmount ?? null);
     if (amount === null || currency === null)
       return {
+        ...author,
         costBaseAmount: null,
         paidShareBaseAmount: null,
         costBaseCurrency: null,
@@ -216,6 +221,7 @@ export class TicketsService extends ArchivableCrudService<
         { transaction: tx, returning: false },
       );
     return {
+      ...author,
       costBaseAmount: toBase(Number(amount), currency, base, rate),
       paidShareBaseAmount: share === null ? null : toBase(Number(share), currency, base, rate),
       costBaseCurrency: base,
@@ -233,7 +239,7 @@ export class TicketsService extends ArchivableCrudService<
 
   protected async toViews(rows: Ticket[], tx: Transaction): Promise<TicketView[]> {
     if (rows.length === 0) return [];
-    const [travelers, legs] = await Promise.all([
+    const [travelers, legs, writers] = await Promise.all([
       this.travelers.findAll({
         where: { id: { [Op.in]: rows.map((r) => r.travelerId) } },
         transaction: tx,
@@ -246,6 +252,10 @@ export class TicketsService extends ArchivableCrudService<
         ],
         transaction: tx,
       }),
+      this.userNames.of(
+        rows.map((r) => r.notesBy),
+        tx,
+      ),
     ]);
     const nameOf = new Map(travelers.map((t) => [t.id, t.name]));
     const loadOf = await this.legService.loads(
@@ -258,6 +268,7 @@ export class TicketsService extends ArchivableCrudService<
       traveler: { id: r.travelerId, name: nameOf.get(r.travelerId)! },
       bookingRef: r.bookingRef,
       notes: r.notes,
+      notesBy: writers.get(r.notesBy ?? '') ?? null,
       costAmount: toNumber(r.costAmount),
       costCurrency: r.costCurrency,
       paidShareAmount: toNumber(r.paidShareAmount),

@@ -33,6 +33,8 @@ export interface TicketView {
   traveler: { id: string; name: string };
   bookingRef: string | null;
   notes: string | null;
+  /** Who wrote `notes`. Null without any, or when nobody knows. */
+  notesBy: string | null;
   /** The money fields are absent for roles without `viewMoney`. */
   costAmount?: number | null;
   costCurrency?: string | null;

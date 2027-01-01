@@ -96,6 +96,8 @@ export interface ShipmentView {
   assignees: ShipmentAssigneeView[];
   delivery: DeliveryView;
   notes: string | null;
+  /** Who wrote `notes`. Null without any, or when nobody knows. */
+  notesBy: string | null;
   items: ShipmentItemView[];
   goods: ShipmentGoodsView[];
   goodsCurrency: string | null;

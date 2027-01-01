@@ -34,10 +34,10 @@ import type {
 import type { ChatFileView, MessagePage, MessageView, ReplyView } from '../types/chat.types.js';
 import { ChatFilesService } from './chat-files.service.js';
 
-/** Where each kind of chat lives. The column names go into SQL, so they come only from here. */
 /** How much of the answered message a reply carries. */
 const QUOTE_CHARS = 160;
 
+/** Where each kind of chat lives. The column names go into SQL, so they come only from here. */
 const COLUMNS = {
   shipment: { attribute: 'shipmentId', column: 'shipment_id', missing: 'SHIPMENT_NOT_FOUND' },
   ticket: { attribute: 'ticketId', column: 'ticket_id', missing: 'TICKET_NOT_FOUND' },
@@ -66,7 +66,7 @@ export class ChatService {
     return this.run(actor, async (tx) => {
       await this.assertExists(actor, chat, tx);
       const page = await paginate(this.messages, query, {
-        where: { tenantId: actor.tenantId, [attribute]: chat.targetId },
+        where: { ...this.within(actor, chat), isNote: false },
         sortMap: { created: 'createdAt' },
         transaction: tx,
       });
@@ -75,24 +75,11 @@ export class ChatService {
         transaction: tx,
       });
       const names = await this.names(
-        [...page.items.map((m) => m.authorId), ...reads.map((r) => r.userId)],
+        reads.map((r) => r.userId),
         tx,
       );
-      const files = await this.files.ofMessages(
-        page.items.map((m) => m.id),
-        tx,
-      );
-      const quotes = await this.quotes(actor, page.items, tx);
       return {
-        items: page.items.map((m) =>
-          this.view(
-            chat,
-            m,
-            names.get(m.authorId)!,
-            files.get(m.id),
-            quotes.get(m.replyToId ?? ''),
-          ),
-        ),
+        items: await this.views(actor, chat, page.items, tx),
         meta: page.meta,
         reads: reads.map((r) => ({
           userId: r.userId,
@@ -122,11 +109,9 @@ export class ChatService {
       );
       await this.files.attach(fileIds, row.id, tx);
       await this.touch(actor, chat, tx);
-      const files = await this.files.ofMessages([row.id], tx);
-      const quotes = await this.quotes(actor, [row], tx);
-      const quote = quotes.get(replyToId ?? '');
+      const [view] = await this.views(actor, chat, [row], tx);
       return {
-        message: this.view(chat, row, actor.fullName, files.get(row.id), quote),
+        message: view,
         assigneeIds: chat.targetType === 'shipment' ? await this.assigneesOf(chat, tx) : null,
       };
     });
@@ -222,18 +207,18 @@ export class ChatService {
     messageId: string,
     dto: SetReplyDto,
   ): Promise<MessageView> {
-    const { attribute } = COLUMNS[chat.targetType];
+    const inChat = { ...this.within(actor, chat), isNote: false };
     return this.run(actor, async (tx) => {
       await this.assertExists(actor, chat, tx);
       const row = await this.messages.findOne({
-        where: { id: messageId, tenantId: actor.tenantId, [attribute]: chat.targetId },
+        where: { ...inChat, id: messageId },
         transaction: tx,
       });
       if (!row) throw new ApiError(HttpStatus.NOT_FOUND, 'MESSAGE_NOT_FOUND');
       if (!row.authorName) throw new ApiError(HttpStatus.CONFLICT, 'MESSAGE_NOT_IMPORTED');
       if (dto.replyToId) {
         const target = await this.messages.findOne({
-          where: { id: dto.replyToId, tenantId: actor.tenantId, [attribute]: chat.targetId },
+          where: { ...inChat, id: dto.replyToId },
           transaction: tx,
         });
         if (!target) throw new ApiError(HttpStatus.NOT_FOUND, 'REPLY_TARGET_NOT_FOUND');
@@ -254,16 +239,7 @@ export class ChatService {
         },
         tx,
       );
-      const names = await this.names([row.authorId], tx);
-      const files = await this.files.ofMessages([row.id], tx);
-      const quotes = await this.quotes(actor, [row], tx);
-      return this.view(
-        chat,
-        row,
-        names.get(row.authorId)!,
-        files.get(row.id),
-        quotes.get(row.replyToId ?? ''),
-      );
+      return (await this.views(actor, chat, [row], tx))[0];
     });
   }
 
@@ -286,6 +262,7 @@ export class ChatService {
          FROM chat_messages m
          LEFT JOIN chat_reads r ON r.${column} = m.${column} AND r.user_id = :userId
          WHERE m.tenant_id = :tenantId AND m.${column} IN (:ids) AND m.author_id <> :userId
+           AND NOT m.is_note
            AND (r.last_read_at IS NULL OR m.created_at > r.last_read_at)
            ${scope}
          GROUP BY m.${column}`,
@@ -316,7 +293,12 @@ export class ChatService {
     return row.at;
   }
 
-  private async assertExists(actor: Principal, chat: ChatRef, tx: Transaction): Promise<void> {
+  /** Everything written about one record: its conversation and its notes. */
+  within(actor: Principal, chat: ChatRef) {
+    return { tenantId: actor.tenantId, [COLUMNS[chat.targetType].attribute]: chat.targetId };
+  }
+
+  async assertExists(actor: Principal, chat: ChatRef, tx: Transaction): Promise<void> {
     const where = { id: chat.targetId, tenantId: actor.tenantId };
     const query = { attributes: ['id'], transaction: tx };
     const found =
@@ -346,11 +328,7 @@ export class ChatService {
     tx: Transaction,
   ): Promise<void> {
     const found = await this.messages.count({
-      where: {
-        id: messageId,
-        tenantId: actor.tenantId,
-        [COLUMNS[chat.targetType].attribute]: chat.targetId,
-      },
+      where: { ...this.within(actor, chat), id: messageId, isNote: false },
       transaction: tx,
     });
     if (!found) throw new ApiError(HttpStatus.NOT_FOUND, 'REPLY_TARGET_NOT_FOUND');
@@ -390,7 +368,7 @@ export class ChatService {
     );
   }
 
-  private async names(ids: string[], tx: Transaction): Promise<Map<string, string>> {
+  async names(ids: string[], tx: Transaction): Promise<Map<string, string>> {
     const users = await this.users.findAll({
       where: { id: [...new Set(ids)] },
       attributes: ['id', 'fullName'],
@@ -413,6 +391,26 @@ export class ChatService {
     });
     if (found !== ids.length) throw new ApiError(HttpStatus.BAD_REQUEST, 'IMPORT_UNKNOWN_SENDER');
     return ids;
+  }
+
+  async views(
+    actor: Principal,
+    chat: ChatRef,
+    rows: ChatMessage[],
+    tx: Transaction,
+  ): Promise<MessageView[]> {
+    const names = await this.names(
+      rows.map((m) => m.authorId),
+      tx,
+    );
+    const files = await this.files.ofMessages(
+      rows.map((m) => m.id),
+      tx,
+    );
+    const quotes = await this.quotes(actor, rows, tx);
+    return rows.map((m) =>
+      this.view(chat, m, names.get(m.authorId)!, files.get(m.id), quotes.get(m.replyToId ?? '')),
+    );
   }
 
   private view(

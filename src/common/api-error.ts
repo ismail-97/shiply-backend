@@ -51,6 +51,10 @@ export type ErrorCode =
   /** Only messages brought in from another app can be linked to their answer afterwards. */
   | 'MESSAGE_NOT_IMPORTED'
   | 'MESSAGE_NOT_FOUND'
+  | 'NOTE_NOT_FOUND'
+  /** Written as a note, so it has no conversation to go back to. */
+  | 'NOTE_NOT_FROM_CHAT'
+  | 'NOTE_NOT_YOURS'
   | 'IMPORT_UNKNOWN_SENDER'
   /** Setting who sent a file, or when, is for the owners who import. */
   | 'IMPORT_NOT_ALLOWED'
